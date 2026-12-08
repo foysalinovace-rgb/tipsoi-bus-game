@@ -134,6 +134,17 @@ function prepareBydDent(parts) {
 }
 function configureBydCar(){
   MIRROR_POINTS.car=[1.027,1.09,.61];
-  Object.assign(VEHICLES.car,{label:'Shemul vai BYD',len:BYD_CAR.length,wheelbase:BYD_CAR.wheelbase,wheelR:BYD_CAR.wheelRadius,cam:[9,3.1,1.05],toast:'Shemul vai BYD · BYD Seal 5 DM-i'});
+  Object.assign(VEHICLES.car,{
+    label:'Shemul vai BYD',
+    len:BYD_CAR.length,
+    wheelbase:BYD_CAR.wheelbase,
+    wheelR:BYD_CAR.wheelRadius,
+    brake:21.5,
+    handbrake:9,
+    cam:[9,3.1,1.05],
+    toast:'Shemul vai BYD · BYD Seal 5 DM-i'
+  });
+  // Collision damage is a fraction of the normal 100% condition bar.
+  DUR.car = .55;
   Object.assign(LAMP_DEF.car,{head:[[.69,.92,2.18],[-.69,.92,2.18]],hs:[.001,.001],tail:[[.7,.93,-2.30],[-.7,.93,-2.30]],ts:[.001,.001],beam:[.93,2.2],ind:[[.84,.92,2.14,1],[-.84,.92,2.14,-1],[.85,.94,-2.25,1],[-.85,.94,-2.25,-1]]});
 }

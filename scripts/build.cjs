@@ -85,6 +85,7 @@ html = html.replace('updateLamps(); updateTipsoiBoards(dt);', 'updateLamps(); up
 // and the existing vehicle roster stay in place; new city roads add no actors.
 function dhakaPatch(from,to){if(!html.includes(from))throw new Error('Missing Dhaka build hook: '+from.slice(0,85));html=html.replace(from,to);}
 // Replace only the drivable car; NPC traffic keeps its existing models.
+dhakaPatch('Math.min(Math.abs(s), 6 * dt);', 'Math.min(Math.abs(s), (V.handbrake ?? 6) * dt);');
 dhakaPatch('  if (car) scene.remove(car);','  releaseBydCar(); if (car) scene.remove(car);');
 dhakaPatch('  carParts.dentable = [];\n  (carParts.inner', '  carParts.dentable = [];\n  if (carParts.byd) return;\n  (carParts.inner');
 dhakaPatch('  if (!carParts.dentable) return;\n  car.position', '  if (!carParts.dentable) return;\n  if (carParts.byd) prepareBydDent(carParts);\n  car.position');
