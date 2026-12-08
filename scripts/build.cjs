@@ -48,9 +48,11 @@ const metroJS = fs.readFileSync('src/metro.js','utf8');
 const auditJS = fs.readFileSync('src/audit.js','utf8');
 const runtimeJS = fs.readFileSync('src/runtime.js','utf8');
 const trafficDesignJS = fs.readFileSync('src/traffic-designs.js','utf8');
+const bydCarJS = fs.readFileSync('src/byd-car.js','utf8');
+html = html.replace('const BD_RINGS =', bydCarJS+'\nconst BD_RINGS =');
 html = html.replace('<script src="assets/three.min.js"></script>', '<script src="assets/three.min.js"></script>\n<script src="assets/traffic/GLTFLoader.js"></script>');
 html = html.replace('const BD_RINGS =', trafficDesignJS+'\nconst BD_RINGS =');
-html = html.replace("signAtlas();   // shop and station signs", "signAtlas(); await loadTrafficDesigns();   // shop and station signs");
+html = html.replace("signAtlas();   // shop and station signs", "signAtlas(); await Promise.all([loadTrafficDesigns(),loadBydCar()]); configureBydCar(); if(vehKey==='car')buildCar();   // shop and station signs");
 html = html.replace('const BD_RINGS =', brandingJS + '\n' + sceneryJS + '\n' + ruralJS + '\n' + dhakaJS + '\n' + roadsideJS + '\n' + marketsJS + '\n' + metroJS + '\n' + auditJS + '\n' + runtimeJS + '\nconst BD_RINGS =');
 html = html.replace('buildScene(tex); applyTipsoiQuality();', 'buildScene(tex); upgradeTipsoiScenery(); applyTipsoiQuality();');
 html = html.replace('const trunkG = new THREE.CylinderGeometry(.16, .26, 1, 6); trunkG.translate(0, .5, 0);', 'const trunkG = tipsoiTrunkGeometry();');
@@ -82,6 +84,21 @@ html = html.replace('updateLamps(); updateTipsoiBoards(dt);', 'updateLamps(); up
 // Confine the reference city layout and its scenery to Dhaka. National routes
 // and the existing vehicle roster stay in place; new city roads add no actors.
 function dhakaPatch(from,to){if(!html.includes(from))throw new Error('Missing Dhaka build hook: '+from.slice(0,85));html=html.replace(from,to);}
+// Replace only the drivable car; NPC traffic keeps its existing models.
+dhakaPatch('  if (car) scene.remove(car);','  releaseBydCar(); if (car) scene.remove(car);');
+dhakaPatch('    car.add(makeBagh(carParts));\n    carParts.cockpit = makeSportCockpit(); car.add(carParts.cockpit.root);',"    car.add(BYD_CAR.template ? makeBydCar(carParts) : makeBagh(carParts));\n    if(!carParts.cockpit)carParts.cockpit = makeSportCockpit(); car.add(carParts.cockpit.root);");
+dhakaPatch('  if (!inside) return;\n  if (C.kind', "  if (C.kind === 'byd') { if (C.speed) updateBydCockpit(C); return; }\n  if (!inside) return;\n  if (C.kind");
+dhakaPatch("  if (vehKey !== 'car') return;\n  const parent = carParts.inner || car;", "  if (vehKey !== 'car' || carParts.byd) return;\n  const parent = carParts.inner || car;");
+dhakaPatch("const cpit = cockpitActive(); if ($('speedo')", "const cpit = cockpitActive() && (!carParts.byd || !!carParts.cockpit.speed); if ($('speedo')");
+dhakaPatch('if (!L.drag) { L.idle', 'if (!L.drag && !carParts.byd) { L.idle');
+dhakaPatch('const orbit = !FC.on && !cockpitActive() && st.cam < 2 && (e.button === 2 || e.pointerType', 'const orbit = !FC.on && !cockpitActive() && st.cam < 2 && (e.button === 2 || (carParts.byd && e.button === 0) || e.pointerType');
+dhakaPatch('id: e.pointerId, orbit };', 'id: e.pointerId, orbit, startX: e.clientX, startY: e.clientY, moved: false };');
+dhakaPatch('    if (drag.orbit) { ORB.yaw', '    if (Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)>5) drag.moved=true;\n    if (drag.orbit) { ORB.yaw');
+dhakaPatch('else { CK.look.yaw = Math.max(-2.6', 'else if (carParts.byd) { CK.look.yaw = Math.atan2(Math.sin(CK.look.yaw-dx*.007),Math.cos(CK.look.yaw-dx*.007)); CK.look.pitch = Math.max(-1.1,Math.min(.85,CK.look.pitch-dy*.005)); }\n    else { CK.look.yaw = Math.max(-2.6');
+dhakaPatch("cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);", "cv.addEventListener('pointerup', e=>{ if(drag && e.pointerId===drag.id && !drag.moved && e.button===0) clickBydPlayer(e); end(); }); cv.addEventListener('pointercancel', end); cv.addEventListener('lostpointercapture',end);");
+dhakaPatch('if (!ORB.drag) { ORB.idle', 'if (!ORB.drag && !carParts.byd) { ORB.idle');
+html = html.replaceAll('বাঘ','Shemul vai BYD').replaceAll('Bagh hypercar','BYD Seal 5 DM-i').replaceAll('the Bagh','Shemul vai BYD');
+html = html.replace("label: 'Bagh'", "label: 'Shemul vai BYD'").replace("toast: 'Bagh · 740 hp · 0–100 km/h 2.8 s · 355 km/h'", "toast: 'Shemul vai BYD · BYD Seal 5 DM-i'");
 dhakaPatch('function populate(cx, cz, force) {','function populateWorld(cx, cz, force) {');
 dhakaPatch('function frame(now) {\n  requestAnimationFrame(frame);', 'function frame(now) {\n  requestAnimationFrame(frame); runtimeFrameStart(now);');
 dhakaPatch('  renderer.shadowMap.needsUpdate = true;', '  renderer.shadowMap.needsUpdate = runtimeShadowDue(now);');
