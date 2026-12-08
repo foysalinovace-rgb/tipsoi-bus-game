@@ -48,13 +48,15 @@ const metroJS = fs.readFileSync('src/metro.js','utf8');
 const auditJS = fs.readFileSync('src/audit.js','utf8');
 const runtimeJS = fs.readFileSync('src/runtime.js','utf8');
 const performanceJS = fs.readFileSync('src/performance.js','utf8');
+const vehicleShadowsJS = fs.readFileSync('src/vehicle-shadows.js','utf8');
+const playerDriverJS = fs.readFileSync('src/player-driver.js','utf8');
 const trafficDesignJS = fs.readFileSync('src/traffic-designs.js','utf8');
 const bydCarJS = fs.readFileSync('src/byd-car.js','utf8');
 html = html.replace('const BD_RINGS =', bydCarJS+'\nconst BD_RINGS =');
 html = html.replace('<script src="assets/three.min.js"></script>', '<script src="assets/three.min.js"></script>\n<script src="assets/traffic/GLTFLoader.js"></script>');
 html = html.replace('const BD_RINGS =', trafficDesignJS+'\nconst BD_RINGS =');
 html = html.replace("signAtlas();   // shop and station signs", "signAtlas(); await loadTrafficDesigns(); configureBydCar();   // shop and station signs");
-html = html.replace('const BD_RINGS =', [brandingJS, sceneryJS, ruralJS, dhakaJS, roadsideJS, marketsJS, metroJS, auditJS, performanceJS, runtimeJS, 'const BD_RINGS ='].join('\n'));
+html = html.replace('const BD_RINGS =', [brandingJS, sceneryJS, ruralJS, dhakaJS, roadsideJS, marketsJS, metroJS, auditJS, performanceJS, vehicleShadowsJS, playerDriverJS, runtimeJS, 'const BD_RINGS ='].join('\n'));
 html = html.replace('buildScene(tex); applyTipsoiQuality();', 'buildScene(tex); upgradeTipsoiScenery(); applyTipsoiQuality();');
 html = html.replace('const trunkG = new THREE.CylinderGeometry(.16, .26, 1, 6); trunkG.translate(0, .5, 0);', 'const trunkG = tipsoiTrunkGeometry();');
 html = html.replace("trunkG, new THREE.MeshLambertMaterial({ color: '#ffffff' })", 'trunkG, tipsoiBarkMaterial()');
@@ -102,7 +104,19 @@ dhakaPatch(`    _gbE.set(0, v.yawVis, v.roll); _q.setFromEuler(_gbE); _p.set(v.x
   }
   Object.values(TRAFFIC_DEFS).forEach(T => T.ims && T.ims.forEach(im => im.instanceMatrix.needsUpdate = true));`, '  }');
 html = html.replaceAll('renderer.render(scene, cam);','renderGameView(cam);');
-dhakaPatch('renderer.render(scene, camera);', 'renderGameView(camera);\n  captureMainRender();');
+dhakaPatch('  renderMirrors();\n  renderer.render(scene, camera);', '  renderGameView(camera);\n  captureMainRender();\n  renderMirrors();');
+dhakaPatch('sun.shadow.bias = -0.0006;', 'sh.updateProjectionMatrix(); sun.shadow.bias = -.00022; sun.shadow.normalBias = .025;');
+dhakaPatch('  attachSuspension();\n  CK.parts', '  attachSuspension();\n  installPlayerDriver(carParts);\n  CK.parts');
+dhakaPatch('  updateCockpit(dt || .016);', '  updateCockpit(dt || .016);\n  posePlayerDriver(carParts, cockpitActive());');
+dhakaPatch('  add(A.body, M.body);\n  const sideG', '  const coachBody = add(A.body, M.body);\n  const sideG');
+dhakaPatch('ws.rotation.x = -Math.atan2(.3, 1.8);','ws.rotation.x = -Math.atan2(.3, 1.8);\n  if (parts) openCoachDriverWindows(coachBody, ws, r);');
+dhakaPatch("  if (parts) parts.crackGlass = ['front', 'rear', 'left', 'right'].map(z => [gh, z, 'closed']);",
+  "  if (parts) { tintSportDriverWindows(gh); parts.crackGlass = ['front', 'rear', 'left', 'right'].map(z => [gh, z, 'closed']); }");
+dhakaPatch('new THREE.Mesh(A.wheelG, M.black); piv.add(w);', 'new THREE.Mesh(A.wheelG, M.black); w.castShadow = !!parts; piv.add(w);');
+dhakaPatch('  rb(.48, .11, .4, .045, seatM, 0, .9, -.12); rb(.48, .44, .09, .04, seatM, 0, 1.13, -.33, -.15);',
+  '  P.seat = new THREE.Group(); root.add(P.seat);\n  rb(.48, .11, .4, .045, seatM, 0, .9, -.12, 0, 0, 0, P.seat);\n  rb(.48, .44, .09, .04, seatM, 0, 1.13, -.33, -.15, 0, 0, P.seat);');
+dhakaPatch('  { const seatM = new THREE.MeshPhongMaterial({ color: \'#2b2e33\'',
+  '  { const root = P.seat = new THREE.Group(); P.root.add(root);\n    const seatM = new THREE.MeshPhongMaterial({ color: \'#2b2e33\'');
 dhakaPatch('window.__ready = true;', 'GAME_PERF.readyMs = Math.round(performance.now()); window.__ready = true; void loadTrafficLods();');
 dhakaPatch("pickVeh = b.dataset.veh; document.querySelectorAll", "pickVeh = b.dataset.veh; if (pickVeh === 'car') void ensureBydCar(); document.querySelectorAll");
 dhakaPatch("$('go').onclick = () => {", "$('go').onclick = async () => {");
@@ -169,7 +183,7 @@ html = html.replaceAll('বাঘ','Shemul vai BYD').replaceAll('Bagh hypercar',
 html = html.replace("label: 'Bagh'", "label: 'Shemul vai BYD'").replace("toast: 'Bagh · 740 hp · 0–100 km/h 2.8 s · 355 km/h'", "toast: 'Shemul vai BYD · BYD Seal 5 DM-i'");
 dhakaPatch('function populate(cx, cz, force) {','function populateWorld(cx, cz, force) {');
 dhakaPatch('function frame(now) {\n  requestAnimationFrame(frame);', 'function frame(now) {\n  requestAnimationFrame(frame); runtimeFrameStart(now);');
-dhakaPatch('  renderer.shadowMap.needsUpdate = true;', '  renderer.shadowMap.needsUpdate = runtimeShadowDue(now);');
+dhakaPatch('  renderer.shadowMap.needsUpdate = true;', '  renderer.shadowMap.needsUpdate = updateVehicleShadowMap(now);');
 dhakaPatch("  const w = 2 * Math.PI * P.f, wp = 2 * Math.PI * P.fP;\n", '');
 dhakaPatch("  SUS.rv += (w * w * (tRoll - SUS.roll) - 2 * P.zeta * w * SUS.rv) * dt; SUS.roll += SUS.rv * dt;\n  SUS.pv += (wp * wp * (tPitch - SUS.pitch) - 2 * P.zetaP * wp * SUS.pv) * dt; SUS.pitch += SUS.pv * dt;\n", '');
 dhakaPatch("  SUS.hv += (Math.random() - .5) * rough * dt * 9 - (w * w * SUS.heave + 2 * P.zeta * w * SUS.hv) * dt; SUS.heave += SUS.hv * dt;", '  stepPlayerSuspension(vehKey, SUS, P, tRoll, tPitch, rough, dt);');

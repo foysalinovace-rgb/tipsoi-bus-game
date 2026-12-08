@@ -45,7 +45,8 @@ buildingStream=false;nearestRoad(12,3,1);assert.equal(evaluations,3,'Physics use
 buildingStream=true;
 for (let i=0;i<30000;i++) nearestRoad(i,i%13);
 assert(streamRoadCache.size<=24000,'Long routes must not grow the cache without a limit');
-const scene = new THREE.Scene(), BYD_CAR = {template:new THREE.Group()}, MIR = {rt:[]};
+const scene = new THREE.Scene(), BYD_CAR = {template:new THREE.Group()}, MIR = {rt:[]}, DRIVER_CACHE = new Map();
+const driverLimbGeometry = null, driverHandGeometry = null, driverLimbMaterial = null, driverHandMaterial = null;
 const cached = new THREE.BoxGeometry(), unique = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
 const previous = new THREE.Group();
 previous.add(new THREE.Mesh(cached,material),new THREE.Mesh(unique,new THREE.MeshBasicMaterial()));

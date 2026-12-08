@@ -11,7 +11,7 @@ function rememberTrafficColor(mesh, slot, color) {
   color.toArray(data.slotColors, slot * 3);
 }
 
-function packTraffic(view, shadows) {
+function packTraffic(view, shadows, shadowFrustum) {
   view.updateMatrixWorld();
   trafficFrustum.setFromProjectionMatrix(trafficProjection.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
   trafficViewPoint.setFromMatrixPosition(view.matrixWorld);
@@ -55,7 +55,7 @@ function packTraffic(view, shadows) {
     // Rounded-up vehicle bounds include mirrors, roofs and the full lean range.
     trafficBounds.radius = type.renderRadius ??= Math.hypot(type.len / 2 + 1, type.wid / 2 + 1, 5);
     // Retain off-camera casters during a shadow pass.
-    if (!shadows && !trafficFrustum.intersectsSphere(trafficBounds)) continue;
+    if (!trafficFrustum.intersectsSphere(trafficBounds) && (!shadows || (shadowFrustum && !trafficShadowVisible(vehicle,shadowFrustum)))) continue;
     const farMesh = useDistant && type.lod.mesh;
     const index = farMesh ? farMesh.count++ : type.drawCount++;
     submitted++;
@@ -106,8 +106,14 @@ function uploadTrafficBatch(mesh) {
 }
 
 function renderGameView(view) {
-  packTraffic(view, renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate);
-  renderer.render(scene, view);
+  const main=view===camera;
+  if (!main) renderer.shadowMap.needsUpdate=false;
+  packTraffic(view, renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate, main ? vehicleShadows.frustum : null);
+  const head=carParts.driver?.head;
+  const visible=head?.visible;
+  if (head && !main) head.visible=true;
+  try { renderer.render(scene, view); }
+  finally { if (head) head.visible=visible; }
 }
 
 function disposePreviousPlayer(previous) {
@@ -129,6 +135,13 @@ function disposePreviousPlayer(previous) {
   // Traffic and the next player model may use the same cached resources.
   scene.traverse(keep);
   BYD_CAR.template?.traverse(keep);
+  for (const model of DRIVER_CACHE.values()) {
+    keep(model.body); keep(model.head);
+  }
+  resources.geometries.delete(driverLimbGeometry);
+  resources.geometries.delete(driverHandGeometry);
+  resources.materials.delete(driverLimbMaterial);
+  resources.materials.delete(driverHandMaterial);
   for (const target of MIR.rt || []) resources.textures.delete(target.texture);
   for (const entries of Object.values(resources)) for (const resource of entries) resource.dispose();
 }
