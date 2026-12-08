@@ -24,3 +24,24 @@ function installRuntimeGuards(){
   window.addEventListener('resize',runtimeSceneChanged);
   window.addEventListener('focus',()=>{GAME_PERF.lastRaf=0;GAME_PERF.intervals=[];GAME_PERF.cpu=[];GAME_PERF.warmUntil=performance.now()+1500;});
 }
+
+// A long render frame must not become a single step of the stiff car and CNG springs.
+function stepPlayerSuspension(key, state, tune, rollTarget, pitchTarget, rough, dt) {
+  const steps = key === "bus" ? 1 : Math.max(1, Math.ceil(dt * 120));
+  const step = dt / steps;
+  const rollFrequency = 2 * Math.PI * tune.f;
+  const pitchFrequency = 2 * Math.PI * tune.fP;
+  const rollSpring = rollFrequency * rollFrequency;
+  const pitchSpring = pitchFrequency * pitchFrequency;
+  const rollDamping = 2 * tune.zeta * rollFrequency;
+  const pitchDamping = 2 * tune.zetaP * pitchFrequency;
+  const bump = (Math.random() - .5) * rough * 9;
+  for (let i = 0; i < steps; i++) {
+    state.rv += (rollSpring * (rollTarget - state.roll) - rollDamping * state.rv) * step;
+    state.roll += state.rv * step;
+    state.pv += (pitchSpring * (pitchTarget - state.pitch) - pitchDamping * state.pv) * step;
+    state.pitch += state.pv * step;
+    state.hv += (bump - rollSpring * state.heave - rollDamping * state.hv) * step;
+    state.heave += state.hv * step;
+  }
+}

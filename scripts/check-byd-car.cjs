@@ -16,6 +16,7 @@ vm.runInContext(`
 const drawCalls=[],ctx={fillRect(){},fillText(value){drawCalls.push(value);}};
 const car=new THREE.Group(),carParts={wheels:[],front:[]},document={getElementById:()=>({dataset:{}}),createElement:()=>({getContext:()=>ctx})},template=new THREE.Group();
 const steering=new THREE.Group();steering.name='BYD_STEERING';template.add(steering);
+const shell=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());shell.name='mk_body';template.add(shell);
 for(const [i,name] of ['BYD_WHEEL_FL','BYD_WHEEL_FR','BYD_WHEEL_RL','BYD_WHEEL_RR'].entries()){const group=new THREE.Group();group.name=name;group.position.set(i%2?.84:-.84,.343,i<2?1.394:-1.352);group.add(new THREE.Mesh(new THREE.BoxGeometry(.2,.6,.6),new THREE.MeshBasicMaterial()));template.add(group);}
 BYD_CAR.template=template;const root=makeBydCar(carParts);car.add(root);car.updateMatrixWorld(true);
 assert.equal(carParts.wheels.length,4);assert.equal(carParts.front.length,2);assert(carParts.byd);assert.equal(carParts.cockpit.kind,'byd');
@@ -32,5 +33,28 @@ assert(carParts.cockpit.steering.quaternion.angleTo(new THREE.Quaternion())>.9,'
 assert(drawCalls.includes(72)&&drawCalls.includes('Android Player'),'Dashboard did not render speed and media controls');
 assert.equal(carParts.mirrorGlass.length,2);assert(carParts.cockpit.mirrorC.isMesh);
 const VEHICLES={car:{}},LAMP_DEF={car:{}},MIRROR_POINTS={};configureBydCar();assert.equal(VEHICLES.car.label,'Shemul vai BYD');assert(VEHICLES.car.len>4.7);assert(Math.abs(VEHICLES.car.wheelbase-2.746)<.001);
+carParts.dentable=[];
+assert.equal(carParts.bydBody.geometry,shell.geometry,'Selecting the BYD copied the body geometry');
+prepareBydDent(carParts);const dentGeometry=carParts.bydBody.geometry;
+assert.notEqual(dentGeometry,shell.geometry,'Dent changed shared geometry');
+prepareBydDent(carParts);assert.equal(carParts.bydBody.geometry,dentGeometry,'Repeated collision copied the body again');
+assert.equal(carParts.dentable.length,1);
 `,context);
-console.log('BYD checks passed: original triangle count, embedded textures, real dimensions, four grounded wheels, steering/suspension pivots, reusable template and player name.');
+
+// Run the suspension and damage setup from the generated page so broken build hooks cannot pass.
+const html=fs.readFileSync(path.join(__dirname,'../dist/index.html'),'utf8');
+const suspensionSource=html.slice(html.indexOf('function updateSuspension(dt)'),html.indexOf('// ---------- roundabouts'));
+const integrator=html.slice(html.indexOf('function stepPlayerSuspension('),html.indexOf('const BD_RINGS =',html.indexOf('function stepPlayerSuspension(')));
+const simulation=vm.createContext({assert});
+vm.runInContext(integrator+suspensionSource+`
+const SUSP={car:{f:3.4,zeta:.8,kRoll:.0012,kPitch:.0016,fP:3.6,zetaP:.85,rc:.3,maxRoll:.018,sport:true}};
+const SUS={roll:0,rv:0,pitch:0,pv:0,heave:0,hv:0,prevH:0,prevV:0,aLat:0,aLon:0,kneel:0,hissCool:0,peak:0};
+const carParts={body:{rotation:{set(x,y,z){assert(Math.abs(x)<.1&&Math.abs(z)<.1,'Body rotated out of view');}},position:{}}};
+const vehKey='car',st={speed:0,h:0,onRoad:true};
+for(let i=0;i<1800;i++){
+  st.speed=30*Math.min(1,i/30);st.h=Math.sin(i*.03);st.onRoad=i%20<10;
+  updateSuspension(i<600?.05:[.008,.017,.033,.05][i%4]);
+  assert(Math.abs(carParts.body.position.y-.3)<.08,'Body moved off the car on a slow frame');
+}
+`,simulation);
+console.log('BYD checks passed: model and cockpit, shared geometry until impact, and stable body through 1,800 slow and mixed-length frames.');

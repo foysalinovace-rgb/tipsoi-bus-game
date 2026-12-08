@@ -86,6 +86,8 @@ html = html.replace('updateLamps(); updateTipsoiBoards(dt);', 'updateLamps(); up
 function dhakaPatch(from,to){if(!html.includes(from))throw new Error('Missing Dhaka build hook: '+from.slice(0,85));html=html.replace(from,to);}
 // Replace only the drivable car; NPC traffic keeps its existing models.
 dhakaPatch('  if (car) scene.remove(car);','  releaseBydCar(); if (car) scene.remove(car);');
+dhakaPatch('  carParts.dentable = [];\n  (carParts.inner', '  carParts.dentable = [];\n  if (carParts.byd) return;\n  (carParts.inner');
+dhakaPatch('  if (!carParts.dentable) return;\n  car.position', '  if (!carParts.dentable) return;\n  if (carParts.byd) prepareBydDent(carParts);\n  car.position');
 dhakaPatch('    car.add(makeBagh(carParts));\n    carParts.cockpit = makeSportCockpit(); car.add(carParts.cockpit.root);',"    car.add(BYD_CAR.template ? makeBydCar(carParts) : makeBagh(carParts));\n    if(!carParts.cockpit)carParts.cockpit = makeSportCockpit(); car.add(carParts.cockpit.root);");
 dhakaPatch('  if (!inside) return;\n  if (C.kind', "  if (C.kind === 'byd') { if (C.speed) updateBydCockpit(C); return; }\n  if (!inside) return;\n  if (C.kind");
 dhakaPatch("  if (vehKey !== 'car') return;\n  const parent = carParts.inner || car;", "  if (vehKey !== 'car' || carParts.byd) return;\n  const parent = carParts.inner || car;");
@@ -102,6 +104,9 @@ html = html.replace("label: 'Bagh'", "label: 'Shemul vai BYD'").replace("toast: 
 dhakaPatch('function populate(cx, cz, force) {','function populateWorld(cx, cz, force) {');
 dhakaPatch('function frame(now) {\n  requestAnimationFrame(frame);', 'function frame(now) {\n  requestAnimationFrame(frame); runtimeFrameStart(now);');
 dhakaPatch('  renderer.shadowMap.needsUpdate = true;', '  renderer.shadowMap.needsUpdate = runtimeShadowDue(now);');
+dhakaPatch("  const w = 2 * Math.PI * P.f, wp = 2 * Math.PI * P.fP;\n", '');
+dhakaPatch("  SUS.rv += (w * w * (tRoll - SUS.roll) - 2 * P.zeta * w * SUS.rv) * dt; SUS.roll += SUS.rv * dt;\n  SUS.pv += (wp * wp * (tPitch - SUS.pitch) - 2 * P.zetaP * wp * SUS.pv) * dt; SUS.pitch += SUS.pv * dt;\n", '');
+dhakaPatch("  SUS.hv += (Math.random() - .5) * rough * dt * 9 - (w * w * SUS.heave + 2 * P.zeta * w * SUS.hv) * dt; SUS.heave += SUS.hv * dt;", '  stepPlayerSuspension(vehKey, SUS, P, tRoll, tPitch, rough, dt);');
 dhakaPatch('  drawMirrorHud();\n}', '  drawMirrorHud(); runtimeFrameEnd(now);\n}');
 dhakaPatch('renderer.shadowMap.autoUpdate = false;', 'renderer.shadowMap.autoUpdate = false; installRuntimeGuards();');
 dhakaPatch('  trafficRefill();\n}', '  trafficRefill(); runtimeSceneChanged();\n}');

@@ -97,6 +97,7 @@ async function loadBydCar(){
 function makeBydCar(parts){
   if(!BYD_CAR.template)throw Error('BYD car model has not loaded');
   const root=BYD_CAR.template.clone(true);root.name='Shemul vai BYD';parts.byd=true;car.userData.byd=true;parts.ext=[];
+  parts.bydBody = root.getObjectByName('mk_body');
   for(const name of ['BYD_WHEEL_FL','BYD_WHEEL_FR','BYD_WHEEL_RL','BYD_WHEEL_RR']){
     const wheel=root.getObjectByName(name);if(!wheel)throw Error('Missing BYD wheel: '+name);
     const pivot=new THREE.Group();pivot.position.copy(wheel.position);wheel.parent.add(pivot);pivot.add(wheel);wheel.position.set(0,0,0);parts.wheels.push(wheel);if(name.includes('_F'))parts.front.push(pivot);
@@ -122,6 +123,14 @@ function releaseBydCar(){
     panel.material.dispose();
   }
   BYD_MEDIA.audio?.pause();
+}
+function prepareBydDent(parts) {
+  const body = parts.bydBody;
+  if (!body?.isMesh || parts.dentable.length) return;
+  const original = body.geometry;
+  body.userData.orig = original.attributes.position.array;
+  body.geometry = original.clone();
+  parts.dentable.push(body);
 }
 function configureBydCar(){
   MIRROR_POINTS.car=[1.027,1.09,.61];
