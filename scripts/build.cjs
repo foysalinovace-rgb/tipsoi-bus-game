@@ -47,13 +47,14 @@ const marketsJS = fs.readFileSync('src/markets.js','utf8');
 const metroJS = fs.readFileSync('src/metro.js','utf8');
 const auditJS = fs.readFileSync('src/audit.js','utf8');
 const runtimeJS = fs.readFileSync('src/runtime.js','utf8');
+const performanceJS = fs.readFileSync('src/performance.js','utf8');
 const trafficDesignJS = fs.readFileSync('src/traffic-designs.js','utf8');
 const bydCarJS = fs.readFileSync('src/byd-car.js','utf8');
 html = html.replace('const BD_RINGS =', bydCarJS+'\nconst BD_RINGS =');
 html = html.replace('<script src="assets/three.min.js"></script>', '<script src="assets/three.min.js"></script>\n<script src="assets/traffic/GLTFLoader.js"></script>');
 html = html.replace('const BD_RINGS =', trafficDesignJS+'\nconst BD_RINGS =');
-html = html.replace("signAtlas();   // shop and station signs", "signAtlas(); await Promise.all([loadTrafficDesigns(),loadBydCar()]); configureBydCar(); if(vehKey==='car')buildCar();   // shop and station signs");
-html = html.replace('const BD_RINGS =', brandingJS + '\n' + sceneryJS + '\n' + ruralJS + '\n' + dhakaJS + '\n' + roadsideJS + '\n' + marketsJS + '\n' + metroJS + '\n' + auditJS + '\n' + runtimeJS + '\nconst BD_RINGS =');
+html = html.replace("signAtlas();   // shop and station signs", "signAtlas(); await loadTrafficDesigns(); configureBydCar();   // shop and station signs");
+html = html.replace('const BD_RINGS =', [brandingJS, sceneryJS, ruralJS, dhakaJS, roadsideJS, marketsJS, metroJS, auditJS, performanceJS, runtimeJS, 'const BD_RINGS ='].join('\n'));
 html = html.replace('buildScene(tex); applyTipsoiQuality();', 'buildScene(tex); upgradeTipsoiScenery(); applyTipsoiQuality();');
 html = html.replace('const trunkG = new THREE.CylinderGeometry(.16, .26, 1, 6); trunkG.translate(0, .5, 0);', 'const trunkG = tipsoiTrunkGeometry();');
 html = html.replace("trunkG, new THREE.MeshLambertMaterial({ color: '#ffffff' })", 'trunkG, tipsoiBarkMaterial()');
@@ -84,9 +85,73 @@ html = html.replace('updateLamps(); updateTipsoiBoards(dt);', 'updateLamps(); up
 // Confine the reference city layout and its scenery to Dhaka. National routes
 // and the existing vehicle roster stay in place; new city roads add no actors.
 function dhakaPatch(from,to){if(!html.includes(from))throw new Error('Missing Dhaka build hook: '+from.slice(0,85));html=html.replace(from,to);}
+dhakaPatch('function nearestRoad(x, z, rad = 1) {', 'function nearestRoadExact(x, z, rad = 1) {');
+dhakaPatch('  let best = { d: 1e9, ri: -1, s: 0, t: 0, y: 0, hw: ROAD_W / 2 };', '  const best = { d: 1e9, ri: -1, s: 0, t: 0, y: 0, hw: ROAD_W / 2 };\n  let bestSquared = 1e18;');
+dhakaPatch(`      const px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz);
+      if (d < best.d) best = { d, ri: b[q], s, t, y: r.ys[s] + (r.ys[s + 1] - r.ys[s]) * t, hw: r.hw };`, `      const dx = x - (ax + vx * t), dz = z - (az + vz * t), distanceSquared = dx * dx + dz * dz;
+      if (distanceSquared < bestSquared) {
+        bestSquared = distanceSquared;
+        best.ri = b[q]; best.s = s; best.t = t;
+        best.y = r.ys[s] + (r.ys[s + 1] - r.ys[s]) * t; best.hw = r.hw;
+      }`);
+dhakaPatch('  return best;\n}\n\n// ---------- build step 1:', '  best.d = Math.sqrt(bestSquared);\n  return best;\n}\n\n// ---------- build step 1:');
+dhakaPatch("if (im.userData.role === 'body') im.setColorAt(v.slot, _c.set(c1)); if (im.userData.role === 'accent') im.setColorAt(v.slot, _c.set(c2)); if (im.instanceColor) im.instanceColor.needsUpdate = true;", "if (im.userData.role === 'body') rememberTrafficColor(im, v.slot, _c.set(c1)); if (im.userData.role === 'accent') rememberTrafficColor(im, v.slot, _c.set(c2));");
+dhakaPatch('if (!v.active) { if (v.T.ims) { _m.makeScale(0, 0, 0); v.T.ims.forEach(im => im.setMatrixAt(v.slot, _m)); } continue; }', 'if (!v.active) continue;');
+dhakaPatch(`    _gbE.set(0, v.yawVis, v.roll); _q.setFromEuler(_gbE); _p.set(v.x, v.y, v.z); _s.set(1, 1, 1); _m.compose(_p, _q, _s);
+    v.T.ims.forEach(im => im.setMatrixAt(v.slot, _m));
+  }
+  Object.values(TRAFFIC_DEFS).forEach(T => T.ims && T.ims.forEach(im => im.instanceMatrix.needsUpdate = true));`, '  }');
+html = html.replaceAll('renderer.render(scene, cam);','renderGameView(cam);');
+dhakaPatch('renderer.render(scene, camera);', 'renderGameView(camera);\n  captureMainRender();');
+dhakaPatch('window.__ready = true;', 'GAME_PERF.readyMs = Math.round(performance.now()); window.__ready = true; void loadTrafficLods();');
+dhakaPatch("pickVeh = b.dataset.veh; document.querySelectorAll", "pickVeh = b.dataset.veh; if (pickVeh === 'car') void ensureBydCar(); document.querySelectorAll");
+dhakaPatch("$('go').onclick = () => {", "$('go').onclick = async () => {");
+dhakaPatch("  if (!started) {\n    recSession();", `  if (!started) {
+    const selected = pickVeh;
+    if (selected === 'car' && !BYD_CAR.template) {
+      const button = $('go'); button.disabled = true;
+      setGo('গাড়ি লোড হচ্ছে…', 'Loading Shemul vai BYD');
+      const ready = await ensureBydCar();
+      button.disabled = false; setGo('রাস্তায় নামুন', 'Start driving');
+      if (!ready || selected !== pickVeh) return;
+    }
+    recSession();`);
+dhakaPatch("if (saved && isFinite(saved.x)) { vehKey = saved.veh || 'car'; buildCar();", "if (saved && isFinite(saved.x)) { vehKey = saved.veh || 'car'; if (vehKey === 'car') await ensureBydCar(); buildCar();");
+dhakaPatch("function swapVehicle() { vehKey = VEH_ORDER[(VEH_ORDER.indexOf(vehKey) + 1) % VEH_ORDER.length]; buildCar(); toast(VEHICLES[vehKey].toast); }", `let swappingVehicle = false;
+async function swapVehicle() {
+  if (swappingVehicle) return;
+  const next = VEH_ORDER[(VEH_ORDER.indexOf(vehKey) + 1) % VEH_ORDER.length];
+  if (next === 'car' && !BYD_CAR.template) {
+    swappingVehicle = true;
+    toast('Loading Shemul vai BYD…');
+    const ready = await ensureBydCar();
+    swappingVehicle = false;
+    if (!ready) return;
+  }
+  vehKey = next; buildCar(); toast(VEHICLES[vehKey].toast);
+}`);
+dhakaPatch('renderer.compile(scene, camera); tmp.forEach(o => scene.remove(o));', `try {
+      if (!renderer.getContext().isContextLost()) renderer.compile(scene, camera);
+    } catch (error) {
+      if (!renderer.getContext().isContextLost()) throw error;
+    } finally {
+      tmp.forEach(o => scene.remove(o)); g.dispose();
+    }`);
+dhakaPatch('siteT = .25; const f = focusPoint(); let built = 0;', 'siteT = .25; const f = focusPoint(); let nearest = null, nearestDistance = 1700;');
+dhakaPatch("if (!s.built && d < 1700 && built < 1) { if (s.kind === 'bazaar') startBazaar(s); else if (s.kind === 'workshop') buildWorkshop(s); else buildStation(s); built++; }", 'if (!s.built && d < nearestDistance) { nearest = s; nearestDistance = d; }');
+dhakaPatch('  }\n  // refuelling: stop on a station apron', `    if (nearest) {
+      if (nearest.kind === 'bazaar') startBazaar(nearest);
+      else if (nearest.kind === 'workshop') buildWorkshop(nearest);
+      else buildStation(nearest);
+    }
+  }
+  // refuelling: stop on a station apron`);
 // Replace only the drivable car; NPC traffic keeps its existing models.
 dhakaPatch('Math.min(Math.abs(s), 6 * dt);', 'Math.min(Math.abs(s), (V.handbrake ?? 6) * dt);');
-dhakaPatch('  if (car) scene.remove(car);','  releaseBydCar(); if (car) scene.remove(car);');
+dhakaPatch('  if (car) scene.remove(car);', `  const previousCar = car;
+  if (previousCar?.userData.byd) BYD_MEDIA.audio?.pause();
+  if (previousCar) scene.remove(previousCar);`);
+dhakaPatch("  document.getElementById('vehLbl').textContent = VEHICLES[vehKey].label;", "  disposePreviousPlayer(previousCar);\n  document.getElementById('vehLbl').textContent = VEHICLES[vehKey].label;");
 dhakaPatch('  carParts.dentable = [];\n  (carParts.inner', '  carParts.dentable = [];\n  if (carParts.byd) return;\n  (carParts.inner');
 dhakaPatch('  if (!carParts.dentable) return;\n  car.position', '  if (!carParts.dentable) return;\n  if (carParts.byd) prepareBydDent(carParts);\n  car.position');
 dhakaPatch('    car.add(makeBagh(carParts));\n    carParts.cockpit = makeSportCockpit(); car.add(carParts.cockpit.root);',"    car.add(BYD_CAR.template ? makeBydCar(carParts) : makeBagh(carParts));\n    if(!carParts.cockpit)carParts.cockpit = makeSportCockpit(); car.add(carParts.cockpit.root);");

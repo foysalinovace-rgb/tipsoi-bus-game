@@ -162,14 +162,15 @@ console.log('Billboard checks passed: complete panel footprint, junctions, widen
 `,context);
 vm.runInContext(fs.readFileSync('src/runtime.js','utf8'),context);
 vm.runInContext(`
-assert.equal(runtimeScaleFor(1,35,2),.9);assert.equal(runtimeScaleFor(.5,20,2),.5);assert.equal(runtimeScaleFor(1,60,2),1);assert.equal(runtimeScaleFor(.85,20,1),.85);
+const window={devicePixelRatio:1.75};
+assert.equal(runtimePixelRatio(true),1.75);assert.equal(runtimePixelRatio(false),1.25);
 `,context);
 vm.runInContext(fs.readFileSync('src/rural.js','utf8').match(/function farmWorkerY[^\n]+/)[0],context);
 vm.runInContext(`
 const worker={plot:{length:40},heights:Array.from({length:17},(_,i)=>2+i*.125)};
 for(let i=-100;i<=100;i++){const u=i/100*13.6,y=farmWorkerY(worker,u);assert(Number.isFinite(y)&&y>=2&&y<=4,'Invalid cached farmer height');}
 assert.equal(farmWorkerY(worker,-100),2);assert.equal(farmWorkerY(worker,100),4);
-console.log('Runtime checks passed: adaptive resolution limits and cached farmer path heights.');
+console.log('Runtime checks passed: fixed graphics resolution and cached farmer path heights.');
 `,context);
 
 const html = fs.readFileSync('dist/index.html', 'utf8');

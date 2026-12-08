@@ -491,6 +491,7 @@ body.touch #ctrls kbd{display:none}
 @media(max-width:700px),(orientation:landscape) and (max-height:540px){#gameActions{top:max(12px,env(safe-area-inset-top,0px));right:max(12px,env(safe-area-inset-right,0px));gap:6px}#restartGame{padding:9px 11px;font-size:12px}}
 @media(max-width:420px){#gameActions{flex-direction:column;align-items:flex-end;gap:5px}#restartGame{min-height:36px;padding:6px 10px}#gameActions #gameMenuToggle{padding:6px 12px}}
 #graphicsRecovery{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;padding:24px;background:#101221dd;color:#f4eeff;text-align:center;font-family:var(--f-body)}#graphicsRecovery[hidden]{display:none}#graphicsRecovery>div{max-width:380px;padding:24px;border:1px solid #bda2e65c;border-radius:18px;background:#202035}#graphicsRecovery b{font-size:22px}#graphicsRecovery button{border:0;border-radius:10px;padding:12px 18px;background:#bfa4e9;color:#171725;font:600 16px var(--f-body);cursor:pointer}
+#gamePerformance{position:fixed;z-index:30;top:6rem;right:1rem;margin:0;padding:.65rem .85rem;color:#e5f7f4;background:#111827eb;border:1px solid #6a778b;border-radius:.4rem;font:12px/1.5 monospace;pointer-events:none;max-width:calc(100vw - 2rem);white-space:pre-wrap}
 
 </style>
 <div id="ld" role="status" aria-live="polite" aria-label="Loading Tipsoi Driver">
@@ -791,6 +792,20 @@ async function loadBydCar(){
   BYD_CAR.template.traverse(o=>{if(!o.isMesh)return;o.castShadow=!o.material.transparent;o.receiveShadow=true;for(const material of Array.isArray(o.material)?o.material:[o.material]){material.envMap=bydReflection();material.envMapIntensity=.65;}});
   const canvas=document.getElementById('gl');canvas.dataset.bydModel='ready';canvas.dataset.bydModelMeshes=(()=>{let n=0;BYD_CAR.template.traverse(o=>{if(o.isMesh)n++;});return n;})();
 }
+function ensureBydCar() {
+  if (BYD_CAR.template) return Promise.resolve(true);
+  if (!BYD_CAR.loading) {
+    const canvas = document.getElementById('gl');
+    canvas.dataset.bydModel = 'loading';
+    BYD_CAR.loading = loadBydCar().then(() => true).catch(error => {
+      canvas.dataset.bydModel = 'failed';
+      console.warn('BYD model could not load', error);
+      toast('BYD লোড হয়নি। আবার চেষ্টা করুন।',true);
+      return false;
+    }).finally(() => { BYD_CAR.loading = null; });
+  }
+  return BYD_CAR.loading;
+}
 function makeBydCar(parts){
   if(!BYD_CAR.template)throw Error('BYD car model has not loaded');
   const root=BYD_CAR.template.clone(true);root.name='Shemul vai BYD';parts.byd=true;car.userData.byd=true;parts.ext=[];
@@ -807,19 +822,6 @@ function makeBydCar(parts){
   });
   document.getElementById('gl').dataset.playerModel='Shemul vai BYD';
   return root;
-}
-function releaseBydCar(){
-  if(!car?.userData.byd)return;
-  // Damage owns cloned geometry; the template and wheels remain shared across swaps.
-  for(const mesh of carParts.dentable||[])mesh.geometry.dispose();
-  const cockpit=carParts.cockpit;
-  for(const display of [cockpit.speed,cockpit.media])display?.texture.dispose();
-  for(const panel of [cockpit.speed?.panel,cockpit.media?.panel,cockpit.mirrorC,...(carParts.mirrorGlass||[])]){
-    if (!panel) continue;
-    if (!(carParts.dentable||[]).includes(panel)) panel.geometry.dispose();
-    panel.material.dispose();
-  }
-  BYD_MEDIA.audio?.pause();
 }
 function prepareBydDent(parts) {
   const body = parts.bydBody;
@@ -892,7 +894,9 @@ function applyTrafficDesign(key,parts){
       const mesh=new THREE.InstancedMesh(part.geometry,part.material,type.n);
       mesh.userData.role='body';mesh.castShadow=true;mesh.frustumCulled=false;
       mesh.instanceMatrix.array.set(body.instanceMatrix.array);mesh.instanceMatrix.needsUpdate=true;
-      for(let i=0;i<type.n;i++)mesh.setColorAt(i,body.instanceColor?new THREE.Color().fromArray(body.instanceColor.array,i*3):new THREE.Color('#ffffff'));
+      const color = new THREE.Color();
+      const colors = body.userData.slotColors ?? body.instanceColor?.array;
+      for(let i=0;i<type.n;i++)mesh.setColorAt(i,colors?color.fromArray(colors,i*3):color.set('#ffffff'));
       scene.add(mesh);return mesh;
     });
     previous.forEach(mesh=>{scene.remove(mesh);mesh.geometry.dispose();});type.ims=replacements;
@@ -908,14 +912,56 @@ function applyTrafficDesign(key,parts){
 }
 async function loadTrafficDesigns(){
   const status={};
+  const canvas = document.getElementById('gl');
+  canvas.dataset.trafficDesigns = JSON.stringify(status);
   await Promise.all(Object.entries(TRAFFIC_DESIGNS).map(async([key,design])=>{
     try{
       const gltf=await new Promise((resolve,reject)=>new THREE.GLTFLoader().load('assets/traffic/'+design.file,resolve,undefined,reject));
       const parts=trafficDesignParts(gltf.scene,design);applyTrafficDesign(key,parts);
       status[key]={loaded:true,parts:parts.length,size:design.size};
     }catch(error){status[key]={loaded:false};console.warn('Traffic design unavailable:',key,error);}
+    canvas.dataset.trafficDesigns=JSON.stringify(status);
   }));
-  document.getElementById('gl').dataset.trafficDesigns=JSON.stringify(status);
+}
+
+async function loadTrafficLods() {
+  let loaded = 0;
+  const canvas = document.getElementById('gl');
+  canvas.dataset.trafficLods = 'loading';
+  for (const [key, design] of Object.entries(TRAFFIC_DESIGNS)) {
+    const type = TRAFFIC_DEFS[key];
+    if (!JSON.parse(canvas.dataset.trafficDesigns)[key]?.loaded) continue;
+    const sample = type.ims?.[0] ?? TR.list.find(vehicle => vehicle.T === type)?.mesh?.children[0];
+    if (!sample?.geometry?.index) continue;
+    try {
+      const response = await fetch('assets/traffic/'+design.file.replace(/\.glb$/,'.lod.bin'));
+      if (!response.ok) continue;
+      const bytes = await response.arrayBuffer();
+      const view = new DataView(bytes);
+      if (bytes.byteLength < 20 || view.getUint32(0,true) !== 0x31444f4c) continue;
+      const vertices = view.getUint32(4,true), original = view.getUint32(8,true), length = view.getUint32(12,true), error = view.getFloat32(16,true);
+      const geometry = sample.geometry;
+      if (vertices !== geometry.attributes.position.count || original !== geometry.index.count || length >= original || length % 3 || 20+length*2 !== bytes.byteLength || !(error > 0 && error <= .0031)) continue;
+      const index = new Uint16Array(bytes,20,length);
+      if (index.some(value => value >= vertices)) continue;
+      const distant = new THREE.BufferGeometry();
+      for (const [name, attribute] of Object.entries(geometry.attributes)) distant.setAttribute(name,attribute);
+      distant.setIndex(new THREE.BufferAttribute(index,1));
+      geometry.computeBoundingSphere(); distant.boundingSphere = geometry.boundingSphere.clone();
+      type.lod = {near:geometry, far:distant, error:error*Math.max(...design.size)};
+      if (type.ims) {
+        const mesh = new THREE.InstancedMesh(distant,sample.material,type.n);
+        mesh.frustumCulled = false;
+        mesh.castShadow = sample.castShadow;
+        mesh.receiveShadow = sample.receiveShadow;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        if (sample.instanceColor) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(type.n*3),3).setUsage(THREE.DynamicDrawUsage);
+        mesh.count = 0; scene.add(mesh); type.lod.mesh = mesh;
+      }
+      loaded++;
+    } catch (error) { console.warn('Traffic LOD unavailable:',key,error); }
+  }
+  canvas.dataset.trafficLods = `${loaded}/${Object.keys(TRAFFIC_DESIGNS).length} ready`;
 }
 
 // Tipsoi artwork and distance-spaced, pooled roadside advertising.
@@ -2267,28 +2313,229 @@ function collectGameAudit(){
   document.getElementById('gl').dataset.audit=JSON.stringify(snapshot);return snapshot;
 }
 
+// Render buffers are dense. Simulation slots remain stable for traffic AI and collisions.
+const trafficFrustum = new THREE.Frustum();
+const trafficProjection = new THREE.Matrix4();
+const trafficBounds = new THREE.Sphere();
+const trafficViewPoint = new THREE.Vector3();
+const renderTrafficStats = {active:0, submitted:0, distant:0, oldTriangles:0, submittedTriangles:0};
+
+function rememberTrafficColor(mesh, slot, color) {
+  const data = mesh.userData;
+  if (!data.slotColors) data.slotColors = mesh.instanceColor.array.slice();
+  color.toArray(data.slotColors, slot * 3);
+}
+
+function packTraffic(view, shadows) {
+  view.updateMatrixWorld();
+  trafficFrustum.setFromProjectionMatrix(trafficProjection.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
+  trafficViewPoint.setFromMatrixPosition(view.matrixWorld);
+  const main = view === camera;
+  const pixelsPerUnit = view.projectionMatrix.elements[5] * (main ? renderer.domElement.height : 270) / 2;
+  let active = 0, submitted = 0, distant = 0, oldTriangles = 0, submittedTriangles = 0;
+  for (const type of Object.values(TRAFFIC_DEFS)) {
+    if (!type.ims) continue;
+    type.drawCount = 0;
+    if (type.lod?.mesh) type.lod.mesh.count = 0;
+    for (const mesh of type.ims) {
+      if (!mesh.userData.slotColors && mesh.instanceColor) mesh.userData.slotColors = mesh.instanceColor.array.slice();
+      if (!mesh.userData.instanceReady) {
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        mesh.userData.instanceReady = true;
+      }
+    }
+  }
+  for (const vehicle of TR.list) {
+    if (!vehicle.active) continue;
+    active++;
+    const type = vehicle.T;
+    trafficBounds.center.set(vehicle.x, vehicle.y, vehicle.z);
+    let useDistant = false;
+    if (type.lod) {
+      const distance = trafficViewPoint.distanceTo(trafficBounds.center);
+      const cutoff = main && vehicle.distantDetail ? 42 : 34;
+      // Switch only when the whole vehicle occupies a small screen area and
+      // its measured vertex deviation is below a quarter pixel.
+      useDistant = distance > 100 && distance > pixelsPerUnit * Math.max(type.len/cutoff,type.lod.error/.25);
+      if (main) vehicle.distantDetail = useDistant;
+    }
+    if (!type.ims) {
+      if (type.lod && vehicle.mesh?.visible) {
+        vehicle.mesh.children[0].geometry = useDistant ? type.lod.far : type.lod.near;
+        if (useDistant) distant++;
+      }
+      continue;
+    }
+    // Rounded-up vehicle bounds include mirrors, roofs and the full lean range.
+    trafficBounds.radius = type.renderRadius ??= Math.hypot(type.len / 2 + 1, type.wid / 2 + 1, 5);
+    // Retain off-camera casters during a shadow pass.
+    if (!shadows && !trafficFrustum.intersectsSphere(trafficBounds)) continue;
+    const farMesh = useDistant && type.lod.mesh;
+    const index = farMesh ? farMesh.count++ : type.drawCount++;
+    submitted++;
+    _gbE.set(0, vehicle.yawVis ?? vehicle.yaw, vehicle.roll || 0);
+    _q.setFromEuler(_gbE);
+    _s.set(1, 1, 1);
+    _m.compose(trafficBounds.center, _q, _s);
+    if (farMesh) {
+      distant++;
+      writeTrafficInstance(farMesh,type.ims[0].userData.slotColors,index,vehicle.slot);
+      continue;
+    }
+    for (const mesh of type.ims) writeTrafficInstance(mesh,mesh.userData.slotColors,index,vehicle.slot);
+  }
+  for (const type of Object.values(TRAFFIC_DEFS)) {
+    if (!type.ims) continue;
+    for (const mesh of type.ims) {
+      mesh.count = type.drawCount;
+      const triangles = uploadTrafficBatch(mesh);
+      oldTriangles += triangles * type.n;
+      submittedTriangles += triangles * mesh.count;
+    }
+    if (type.lod?.mesh) submittedTriangles += uploadTrafficBatch(type.lod.mesh) * type.lod.mesh.count;
+  }
+  if (main) Object.assign(renderTrafficStats, {active, submitted, distant, oldTriangles, submittedTriangles});
+}
+
+function writeTrafficInstance(mesh, colors, index, slot) {
+  mesh.setMatrixAt(index, _m);
+  if (!mesh.instanceColor) return;
+  const from = slot * 3, to = index * 3;
+  for (let channel = 0; channel < 3; channel++) mesh.instanceColor.array[to + channel] = colors[from + channel];
+}
+
+function uploadTrafficBatch(mesh) {
+  const geometry = mesh.geometry;
+  const triangles = (geometry.index?.count ?? geometry.attributes.position.count) / 3;
+  if (!mesh.count) return triangles;
+  mesh.instanceMatrix.updateRange.offset = 0;
+  mesh.instanceMatrix.updateRange.count = mesh.count * 16;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) {
+    mesh.instanceColor.updateRange.offset = 0;
+    mesh.instanceColor.updateRange.count = mesh.count * 3;
+    mesh.instanceColor.needsUpdate = true;
+  }
+  return triangles;
+}
+
+function renderGameView(view) {
+  packTraffic(view, renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate);
+  renderer.render(scene, view);
+}
+
+function disposePreviousPlayer(previous) {
+  if (!previous) return;
+  const resources = {geometries:new Set(), materials:new Set(), textures:new Set()};
+  const collect = (object, retain) => {
+    if (object.geometry) retain(resources.geometries,object.geometry);
+    if (!object.material) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      retain(resources.materials,material);
+      for (const value of Object.values(material)) {
+        if (value?.isTexture) retain(resources.textures,value);
+      }
+    }
+  };
+  previous.traverse(object=>collect(object,(set,value)=>set.add(value)));
+  const keep = object=>collect(object,(set,value)=>set.delete(value));
+  // Traffic and the next player model may use the same cached resources.
+  scene.traverse(keep);
+  BYD_CAR.template?.traverse(keep);
+  for (const target of MIR.rt || []) resources.textures.delete(target.texture);
+  for (const entries of Object.values(resources)) for (const resource of entries) resource.dispose();
+}
+
+// The surrounding 160 m cells overlap heavily on normal driving transitions.
+// Cache exact road queries only during scenery generation, with bounded memory.
+const streamRoadCache = new Map();
+const streamRoadStats = {hits:0, misses:0};
+let buildingStream = false;
+function nearestRoad(x, z, radius = 1) {
+  if (!buildingStream) return nearestRoadExact(x, z, radius);
+  const key = `${x},${z},${radius}`;
+  const cached = streamRoadCache.get(key);
+  if (cached) {
+    streamRoadStats.hits++;
+    return {...cached};
+  }
+  streamRoadStats.misses++;
+  const result = nearestRoadExact(x, z, radius);
+  if (streamRoadCache.size >= 24000) {
+    let remaining = 2000;
+    for (const oldest of streamRoadCache.keys()) {
+      streamRoadCache.delete(oldest);
+      if (--remaining === 0) break;
+    }
+  }
+  streamRoadCache.set(key, {...result});
+  return result;
+}
+
+const devPerfEnabled = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && new URLSearchParams(location.search).has('perf');
+let performancePanel;
+function updatePerformancePanel(metrics) {
+  if (!devPerfEnabled) return;
+  const canvas = document.getElementById('gl');
+  const designs = Object.values(JSON.parse(canvas.dataset.trafficDesigns || '{}'));
+  const navigation = performance.getEntriesByType('navigation')[0];
+  const assets = `${designs.filter(asset => asset.loaded).length}/${Object.keys(TRAFFIC_DESIGNS).length} traffic models, BYD ${canvas.dataset.bydModel || 'on demand'}`;
+  const megabytes = bytes => `${(bytes / 1048576).toFixed(1)} MiB`;
+  const memory = performance.memory ? megabytes(performance.memory.usedJSHeapSize) : 'Unavailable';
+  const detail = {
+    ...metrics, ...renderTrafficStats,
+    geometries:renderer.info.memory.geometries, textures:renderer.info.memory.textures,
+    programs:renderer.info.programs.length, heapBytes:performance.memory?.usedJSHeapSize ?? null,
+    assetStatus:assets, lodStatus:canvas.dataset.trafficLods || 'waiting', streamHits:streamRoadStats.hits, streamMisses:streamRoadStats.misses,
+    streamEntries:streamRoadCache.size, readyMs:GAME_PERF.readyMs ?? null,
+    pageBytes:navigation?.transferSize ?? null
+  };
+  canvas.dataset.devPerformance = JSON.stringify(detail);
+  if (!performancePanel) {
+    performancePanel = document.createElement('pre');
+    performancePanel.id = 'gamePerformance';
+    performancePanel.setAttribute('aria-label','Game performance');
+    document.body.append(performancePanel);
+  }
+  performancePanel.textContent = [
+    `FPS ${metrics.currentFPS ?? '—'}  |  Average ${metrics.fps ?? '—'}`,
+    `Frame ${metrics.frameP50} ms median / ${metrics.frameP95} ms p95`,
+    `CPU ${metrics.cpuP50} ms median  |  Stream ${metrics.populateLast} ms`,
+    `Draws ${metrics.draws}  |  Triangles ${metrics.triangles.toLocaleString()}`,
+    `Traffic ${detail.active} active / ${detail.submitted} instanced / ${detail.distant} distant LOD`,
+    `3D assets ${assets}`,
+    `Distant detail ${detail.lodStatus}`,
+    `GPU resources ${detail.geometries} meshes / ${detail.textures} textures / ${detail.programs} programs`,
+    `JS heap ${memory}  |  Road cache ${detail.streamEntries} entries`
+  ].join('\n');
+}
+
 // Frame budgeting preserves the scene while avoiding redundant GPU/DOM work.
 const GAME_PERF={scale:1,lastRaf:0,begin:0,intervals:[],cpu:[],samples:0,jank:0,lastReport:0,lastShadow:-Infinity,warmUntil:0,slow:0,fast:0,contextLosses:0,recovered:false,wasPaused:true,timingHold:0,backgroundGaps:0,worstCpu:0};
-function runtimeScaleFor(scale,fps,base){const floor=base>1?1/base:.85;if(fps<42)return Math.max(floor,scale-.1);if(fps>57)return Math.min(1,scale+.05);return scale;}
-function runtimePixelRatio(high){return Math.min(window.devicePixelRatio,high?2:1.25)*GAME_PERF.scale;}
+function runtimePixelRatio(high){return Math.min(window.devicePixelRatio,high?2:1.25);}
 function runtimeApplyResolution(){if(!renderer)return;renderer.setPixelRatio(runtimePixelRatio(TIPSOI_QUALITY==='high'));renderer.setSize(innerWidth,innerHeight,false);GAME_PERF.lastShadow=-Infinity;}
 function runtimeSceneChanged(){const P=GAME_PERF;P.lastShadow=-Infinity;P.warmUntil=performance.now()+1500;if(typeof FOOTPATH_MARKET!=='undefined')FOOTPATH_MARKET.timer=0;if(typeof TIPSOI_BOARDS!=='undefined')TIPSOI_BOARDS.timer=0;}
-function populate(cx,cz,force){if(!force&&cx+','+cz===lastCell)return;const begin=performance.now();try{return populateWorld(cx,cz,force);}finally{GAME_PERF.populateLast=performance.now()-begin;GAME_PERF.populateMax=Math.max(GAME_PERF.populateMax||0,GAME_PERF.populateLast);}}
+function populate(cx,cz,force){if(!force&&cx+','+cz===lastCell)return;const begin=performance.now();buildingStream=true;try{return populateWorld(cx,cz,force);}finally{buildingStream=false;GAME_PERF.populateLast=performance.now()-begin;GAME_PERF.populateMax=Math.max(GAME_PERF.populateMax||0,GAME_PERF.populateLast);}}
 function runtimeFrameStart(now){const P=GAME_PERF;P.begin=performance.now();const elapsed=now-P.lastRaf;P.lastRaf=now;if(!paused&&!document.hidden&&document.hasFocus()&&elapsed>0){if(elapsed>=250){P.timingHold=now+1500;P.backgroundGaps++;P.intervals=[];}else{P.intervals.push(elapsed);if(P.intervals.length>180)P.intervals.shift();P.samples++;if(elapsed>50)P.jank++;}}}
 function runtimeShadowDue(now){if(!renderer.shadowMap.enabled)return false;if(now-GAME_PERF.lastShadow<50)return false;GAME_PERF.lastShadow=now;return true;}
+function captureMainRender(){const info=renderer.info.render;GAME_PERF.mainDraws=info.calls;GAME_PERF.mainTriangles=info.triangles;}
 function runtimeFrameEnd(now){
   const P=GAME_PERF,foreground=!document.hidden&&document.hasFocus();if(!paused&&foreground){const elapsed=performance.now()-P.begin;P.worstCpu=Math.max(P.worstCpu,elapsed);P.cpu.push(elapsed);if(P.cpu.length>180)P.cpu.shift();}if(now-P.lastReport<1000)return;P.lastReport=now;
   const sorted=P.intervals.slice().sort((a,b)=>a-b),cpu=P.cpu.slice().sort((a,b)=>a-b),at=(a,q)=>a.length?a[Math.min(a.length-1,Math.floor(a.length*q))]:0,mean=P.intervals.reduce((s,n)=>s+n,0)/Math.max(1,P.intervals.length),fps=mean?1000/mean:0;
-  const timingValid=foreground&&P.intervals.length>=60&&now>P.timingHold,info=renderer.info.render,cv=document.getElementById('gl');cv.dataset.render=JSON.stringify({triangles:info.triangles,contextLost:renderer.getContext().isContextLost(),frame:info.frame});cv.dataset.performance=JSON.stringify({foreground,timingValid,fps:timingValid?+fps.toFixed(1):null,frameP50:+at(sorted,.5).toFixed(1),frameP95:+at(sorted,.95).toFixed(1),cpuP50:+at(cpu,.5).toFixed(1),cpuP95:+at(cpu,.95).toFixed(1),worstCpu:+P.worstCpu.toFixed(1),populateLast:+(P.populateLast||0).toFixed(1),populateMax:+(P.populateMax||0).toFixed(1),draws:info.calls,triangles:info.triangles,pixelRatio:+renderer.getPixelRatio().toFixed(2),samples:P.samples,longFrames:P.jank,backgroundGaps:P.backgroundGaps,contextLosses:P.contextLosses,quality:TIPSOI_QUALITY});
-  if(paused||!timingValid||now<P.warmUntil)return;
-  P.slow=fps<42?P.slow+1:0;P.fast=fps>57?P.fast+1:0;
-  if(P.slow>=3||P.fast>=8){const next=runtimeScaleFor(P.scale,fps,Math.min(window.devicePixelRatio,TIPSOI_QUALITY==='high'?2:1.25));P.slow=P.fast=0;if(Math.abs(next-P.scale)>.001){P.scale=next;runtimeApplyResolution();P.warmUntil=now+2000;P.intervals=[];P.cpu=[];}}
+  const timingValid=foreground&&P.intervals.length>=60&&now>P.timingHold,info=renderer.info.render,cv=document.getElementById('gl');
+  const recent=P.intervals.at(-1);
+  const metrics={foreground,timingValid,currentFPS:foreground&&recent&&now>P.timingHold?+(1000/recent).toFixed(1):null,fps:timingValid?+fps.toFixed(1):null,frameP50:+at(sorted,.5).toFixed(1),frameP95:+at(sorted,.95).toFixed(1),cpuP50:+at(cpu,.5).toFixed(1),cpuP95:+at(cpu,.95).toFixed(1),worstCpu:+P.worstCpu.toFixed(1),populateLast:+(P.populateLast||0).toFixed(1),populateMax:+(P.populateMax||0).toFixed(1),draws:P.mainDraws||0,triangles:P.mainTriangles||0,pixelRatio:+renderer.getPixelRatio().toFixed(2),samples:P.samples,longFrames:P.jank,backgroundGaps:P.backgroundGaps,contextLosses:P.contextLosses,quality:TIPSOI_QUALITY};
+  cv.dataset.render=JSON.stringify({triangles:metrics.triangles,contextLost:renderer.getContext().isContextLost(),frame:info.frame});
+  cv.dataset.performance=JSON.stringify(metrics);
+  updatePerformancePanel(metrics);
 }
 function installRuntimeGuards(){
   const canvas=document.getElementById('gl');if(canvas.dataset.runtimeGuards)return;canvas.dataset.runtimeGuards='1';GAME_PERF.warmUntil=performance.now()+5000;
   const overlay=document.createElement('div');overlay.id='graphicsRecovery';overlay.hidden=true;overlay.setAttribute('role','alert');overlay.innerHTML='<div><b>গ্রাফিক্স আবার চালু হচ্ছে…</b><p>ছবি ফিরে না এলে গেমটি আবার লোড করুন।</p><button type="button">গেম আবার লোড করুন</button></div>';document.body.append(overlay);overlay.querySelector('button').onclick=()=>location.reload();
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();GAME_PERF.contextLosses++;GAME_PERF.wasPaused=paused;paused=true;for(const k of Object.keys(input))input[k]=0;overlay.hidden=false;});
-  canvas.addEventListener('webglcontextrestored',()=>{GAME_PERF.recovered=true;GAME_PERF.scale=Math.max(Math.min(1,1/Math.min(window.devicePixelRatio,2)),Math.min(GAME_PERF.scale,.85));if(sun){sun.shadow.mapSize.set(1024,1024);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}}runtimeApplyResolution();overlay.hidden=true;paused=GAME_PERF.wasPaused;last=performance.now();runtimeSceneChanged();});
+  canvas.addEventListener('webglcontextrestored',()=>{GAME_PERF.recovered=true;runtimeApplyResolution();overlay.hidden=true;paused=GAME_PERF.wasPaused;last=performance.now();runtimeSceneChanged();});
   document.addEventListener('visibilitychange',()=>{GAME_PERF.lastRaf=0;GAME_PERF.intervals=[];GAME_PERF.cpu=[];if(document.hidden){for(const k of Object.keys(input))input[k]=0;for(const k of Object.keys(FC.keys))FC.keys[k]=false;horn(false);}});
   window.addEventListener('resize',runtimeSceneChanged);
   window.addEventListener('focus',()=>{GAME_PERF.lastRaf=0;GAME_PERF.intervals=[];GAME_PERF.cpu=[];GAME_PERF.warmUntil=performance.now()+1500;});
@@ -2660,9 +2907,10 @@ RD.forEach((r, ri) => { for (let s = 0; s < r.N - 1; s++) {
   const L = Math.hypot(r.xs[s + 1] - r.xs[s], r.zs[s + 1] - r.zs[s]), n = Math.max(1, Math.ceil(L / (BK / 4))), seen = new Set();
   for (let k = 0; k <= n; k++) { const x = r.xs[s] + (r.xs[s + 1] - r.xs[s]) * k / n, z = r.zs[s] + (r.zs[s + 1] - r.zs[s]) * k / n, key = bkey(Math.floor((x + W / 2) / BK), Math.floor((z + H / 2) / BK)); if (seen.has(key)) continue; seen.add(key); let b = BUCKETS.get(key); if (!b) BUCKETS.set(key, b = []); b.push(ri, s); }
 } });
-function nearestRoad(x, z, rad = 1) {
+function nearestRoadExact(x, z, rad = 1) {
   const ci = Math.floor((x + W / 2) / BK), cj = Math.floor((z + H / 2) / BK);
-  let best = { d: 1e9, ri: -1, s: 0, t: 0, y: 0, hw: ROAD_W / 2 };
+  const best = { d: 1e9, ri: -1, s: 0, t: 0, y: 0, hw: ROAD_W / 2 };
+  let bestSquared = 1e18;
   for (let j = cj - rad; j <= cj + rad; j++) for (let i = ci - rad; i <= ci + rad; i++) {
     const b = BUCKETS.get(bkey(i, j)); if (!b) continue;
     for (let q = 0; q < b.length; q += 2) {
@@ -2670,10 +2918,15 @@ function nearestRoad(x, z, rad = 1) {
       const ax = r.xs[s], az = r.zs[s], bx = r.xs[s + 1], bz = r.zs[s + 1];
       const vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1;
       let t = ((x - ax) * vx + (z - az) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const px = ax + vx * t, pz = az + vz * t, d = Math.hypot(x - px, z - pz);
-      if (d < best.d) best = { d, ri: b[q], s, t, y: r.ys[s] + (r.ys[s + 1] - r.ys[s]) * t, hw: r.hw };
+      const dx = x - (ax + vx * t), dz = z - (az + vz * t), distanceSquared = dx * dx + dz * dz;
+      if (distanceSquared < bestSquared) {
+        bestSquared = distanceSquared;
+        best.ri = b[q]; best.s = s; best.t = t;
+        best.y = r.ys[s] + (r.ys[s + 1] - r.ys[s]) * t; best.hw = r.hw;
+      }
     }
   }
+  best.d = Math.sqrt(bestSquared);
   return best;
 }
 
@@ -4070,7 +4323,7 @@ function trySpawn(v, near) {
     setDesired(v); v.v = v.vd * (.5 + .5 * Math.random()); v.stopT = 0; v.doneStop = -1; v.hitT = 0; v.bx = v.bz = 0; v.yawVis = null; v.blockedT = 0; v.active = true;
     v.next = null; v.sigHold = null; v.man = null; if (typeof signalCap === 'function' && SIG.ready) v.v = Math.min(v.v, signalCap(v));   // never spawn into a red at speed
     if (T.group === 'cng') { const plate = randomCngPlate(r.xs[s], r.zs[s]); if (plate !== v.mesh.userData.plate) { const pm = v.mesh.userData.plateMesh; const nm = plateMaterial(plate); if (pm) { pm.material.map && pm.material.map.dispose(); pm.material.dispose(); pm.material = nm; } v.mesh.userData.plate = plate; } }
-    if (T.ims) { const c1 = T.pal[Math.floor(hash2(v.seed, Math.random() * 1e6 | 0) * T.pal.length)]; const c2 = T.acc ? T.acc[Math.floor(Math.random() * T.acc.length)] : c1; T.ims.forEach(im => { if (im.userData.role === 'body') im.setColorAt(v.slot, _c.set(c1)); if (im.userData.role === 'accent') im.setColorAt(v.slot, _c.set(c2)); if (im.instanceColor) im.instanceColor.needsUpdate = true; }); }
+    if (T.ims) { const c1 = T.pal[Math.floor(hash2(v.seed, Math.random() * 1e6 | 0) * T.pal.length)]; const c2 = T.acc ? T.acc[Math.floor(Math.random() * T.acc.length)] : c1; T.ims.forEach(im => { if (im.userData.role === 'body') rememberTrafficColor(im, v.slot, _c.set(c1)); if (im.userData.role === 'accent') rememberTrafficColor(im, v.slot, _c.set(c2)); }); }
     return true;
   }
   return false;
@@ -4362,7 +4615,7 @@ function updateTraffic(dt) {
   }
   // move, follow the road network, place
   for (const v of TR.list) {
-    if (!v.active) { if (v.T.ims) { _m.makeScale(0, 0, 0); v.T.ims.forEach(im => im.setMatrixAt(v.slot, _m)); } continue; }
+    if (!v.active) continue;
     if (v.overlap) { v.overlap = false; if (Math.abs(v.x - st.x) + Math.abs(v.z - st.z) > 40) { despawn(v); continue; } }
     if (v.man) stepMan(v, dt);
     else {
@@ -4398,10 +4651,7 @@ function updateTraffic(dt) {
     const lean = dt > 0 ? Math.max(-.08, Math.min(.08, v.v * angDiff(v.yawVis, yv0) / dt * (v.T.mass > 5 ? .012 : v.T.bike ? -.03 : .008))) : 0; v.roll = (v.roll || 0) + (lean - (v.roll || 0)) * Math.min(1, dt * 3);
     v.zoneT -= dt; if (v.zoneT <= 0) { v.zoneT = 1.5; const Z = zoneOf(v.ri, v.idx); if (Math.abs(Z.city - v.city) > .1) { v.city = Z.city; setDesired(v); } }
     if (v.mesh) { const cl = v.T.cull; v.mesh.visible = Math.abs(v.x - st.x) < cl && Math.abs(v.z - st.z) < cl; if (v.mesh.userData.near) v.mesh.userData.near.visible = Math.abs(v.x - st.x) < 140 && Math.abs(v.z - st.z) < 140; v.mesh.position.set(v.x, v.y, v.z); v.mesh.rotation.order = 'YXZ'; v.mesh.rotation.set(0, v.yawVis, v.roll); continue; }
-    _gbE.set(0, v.yawVis, v.roll); _q.setFromEuler(_gbE); _p.set(v.x, v.y, v.z); _s.set(1, 1, 1); _m.compose(_p, _q, _s);
-    v.T.ims.forEach(im => im.setMatrixAt(v.slot, _m));
   }
-  Object.values(TRAFFIC_DEFS).forEach(T => T.ims && T.ims.forEach(im => im.instanceMatrix.needsUpdate = true));
 }
 function npcHorn(dist) {
   const C = SND.ctx, t = C.currentTime, vol = .06 * Math.max(.15, 1 - dist / 300);
@@ -5732,7 +5982,7 @@ function renderInteriorMirror() {
   if (seeOut) { (P.ext || []).forEach(o => o.visible = true); car.traverse(o => { if (o.isMesh && o.material && o.material.transparent && o.material.opacity > .5 && o.material.color && o.material.color.getHex() === 0x0f161c) { glass.push(o); o.visible = false; } }); }
   C.mirrorC.visible = false; h.visible = false;
   const prevSky = skyDome.position.clone(); skyDome.position.copy(_mp);
-  renderer.setRenderTarget(MIR.rt[2]); renderer.render(scene, cam); renderer.setRenderTarget(null);
+  renderer.setRenderTarget(MIR.rt[2]); renderGameView(cam); renderer.setRenderTarget(null);
   skyDome.position.copy(prevSky);
   glass.forEach(o => o.visible = true); C.mirrorC.visible = true; h.visible = true; if (seeOut) (P.ext || []).forEach(o => o.visible = false);
 }
@@ -5762,7 +6012,7 @@ function renderMirrors() {
   _mt.set(q[0] + Math.sin(yaw) * 10, q[1] - .9, q[2] - Math.cos(yaw) * 10).applyMatrix4(BM);
   const cam = MIR.cam[i]; cam.position.copy(_mp); cam.up.set(0, 1, 0); cam.lookAt(_mt);
   const prevSky = skyDome.position.clone(); skyDome.position.copy(_mp);
-  renderer.setRenderTarget(MIR.rt[i]); renderer.render(scene, cam); renderer.setRenderTarget(null);
+  renderer.setRenderTarget(MIR.rt[i]); renderGameView(cam); renderer.setRenderTarget(null);
   skyDome.position.copy(prevSky);
   if (inside && P) { (P.ext || []).forEach(o => o.visible = false); P.cockpit.root.visible = true; }
   car.visible = FC.on || !(st.cam === 2 && !cockpitActive());
@@ -6573,12 +6823,17 @@ function updateSites(dt) {
   for (const s of SITES) if (s.job) { stepBazaar(s, 6); break; }
   siteT -= dt;
   if (siteT <= 0) {
-    siteT = .25; const f = focusPoint(); let built = 0;
+    siteT = .25; const f = focusPoint(); let nearest = null, nearestDistance = 1700;
     for (const s of SITES) {
       const d = Math.hypot(s.x - f.x, s.z - f.z);
-      if (!s.built && d < 1700 && built < 1) { if (s.kind === 'bazaar') startBazaar(s); else if (s.kind === 'workshop') buildWorkshop(s); else buildStation(s); built++; }
+      if (!s.built && d < nearestDistance) { nearest = s; nearestDistance = d; }
       else if (s.built && d > 2500) disposeSite(s);
       if (s.built && !s.job) { if (d < (s.kind === 'bazaar' ? 650 : 320)) { if (!s.people.length) assignPeople(s); } else if (d > 800 && s.people.length) releasePeople(s); }
+    }
+    if (nearest) {
+      if (nearest.kind === 'bazaar') startBazaar(nearest);
+      else if (nearest.kind === 'workshop') buildWorkshop(nearest);
+      else buildStation(nearest);
     }
   }
   // refuelling: stop on a station apron
@@ -8891,7 +9146,9 @@ const VEHICLES = {
 const VEH_ORDER = ['bus', 'car', 'cng'];
 let vehKey = 'bus';
 function buildCar() {
-  releaseBydCar(); if (car) scene.remove(car);
+  const previousCar = car;
+  if (previousCar?.userData.byd) BYD_MEDIA.audio?.pause();
+  if (previousCar) scene.remove(previousCar);
   car = new THREE.Group(); carParts = { wheels: [], front: [] };
   const L = (c, o = {}) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, o));
   const wheelG = new THREE.CylinderGeometry(.34, .34, .26, 14); wheelG.rotateZ(Math.PI / 2);
@@ -8924,6 +9181,7 @@ function buildCar() {
   attachSuspension();
   CK.parts = carParts.cockpit ? carParts : null;
   prepareDamageMeshes(); setupGlassCracks(); updateDamageHud(); exhaustAttach();
+  disposePreviousPlayer(previousCar);
   document.getElementById('vehLbl').textContent = VEHICLES[vehKey].label;
 }
 
@@ -9130,7 +9388,8 @@ function frame(now) {
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('show'); }
   renderer.shadowMap.needsUpdate = runtimeShadowDue(now);
   renderMirrors();
-  renderer.render(scene, camera);
+  renderGameView(camera);
+  captureMainRender();
   drawMirrorHud(); runtimeFrameEnd(now);
 }
 
@@ -9197,7 +9456,19 @@ addEventListener('blur', () => { Object.keys(input).forEach(k => input[k] = 0); 
   document.getElementById('dbgDen').addEventListener('input', e => { GAME_CONFIG.trafficDensity = +e.target.value / 100; document.getElementById('dbgDenV').textContent = e.target.value + '%'; });
 }
 function cycleCam() { st.cam = (st.cam + 1) % CAMS.length; snapCamera(); toast('Camera: ' + CAMS[st.cam]); }
-function swapVehicle() { vehKey = VEH_ORDER[(VEH_ORDER.indexOf(vehKey) + 1) % VEH_ORDER.length]; buildCar(); toast(VEHICLES[vehKey].toast); }
+let swappingVehicle = false;
+async function swapVehicle() {
+  if (swappingVehicle) return;
+  const next = VEH_ORDER[(VEH_ORDER.indexOf(vehKey) + 1) % VEH_ORDER.length];
+  if (next === 'car' && !BYD_CAR.template) {
+    swappingVehicle = true;
+    toast('Loading Shemul vai BYD…');
+    const ready = await ensureBydCar();
+    swappingVehicle = false;
+    if (!ready) return;
+  }
+  vehKey = next; buildCar(); toast(VEHICLES[vehKey].toast);
+}
 $('bTime').onclick = () => advanceTime(6); $('bWx').onclick = cycleWeather;
 $('bCam').onclick = cycleCam; $('bVeh').onclick = swapVehicle; $('bMap').onclick = openMap; $('mini').onclick = openMap; $('mapClose').onclick = closeMap;
 $('bHelp').onclick = () => openPause();
@@ -9247,14 +9518,22 @@ function showStart(resume) {
   if (!started) return; $('intro').hidden = false; paused = true;
   setGo('চালিয়ে যান', 'Keep driving'); $('vehPick').hidden = true; $('counterHead').hidden = true;
 }
-document.querySelectorAll('#vehPick button').forEach(b => b.onclick = () => { pickVeh = b.dataset.veh; document.querySelectorAll('#vehPick button').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
+document.querySelectorAll('#vehPick button').forEach(b => b.onclick = () => { pickVeh = b.dataset.veh; if (pickVeh === 'car') void ensureBydCar(); document.querySelectorAll('#vehPick button').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
 $('sndBtn').onclick = () => { const on = $('sndBtn').getAttribute('aria-pressed') !== 'true'; $('sndBtn').setAttribute('aria-pressed', String(on)); SND.on = on; if (SND.ctx) setSound(on); };
 $('howBtn').onclick = () => { $('howOv').hidden = false; $('howHead').focus(); };
 $('howHead').onclick = () => { $('howOv').hidden = true; $('howBtn').focus(); };
 $('howOv').onclick = e => { if (e.target === $('howOv')) $('howOv').hidden = true; };
-$('go').onclick = () => {
+$('go').onclick = async () => {
   initAudio(); setSound($('sndBtn').getAttribute('aria-pressed') === 'true');
   if (!started) {
+    const selected = pickVeh;
+    if (selected === 'car' && !BYD_CAR.template) {
+      const button = $('go'); button.disabled = true;
+      setGo('গাড়ি লোড হচ্ছে…', 'Loading Shemul vai BYD');
+      const ready = await ensureBydCar();
+      button.disabled = false; setGo('রাস্তায় নামুন', 'Start driving');
+      if (!ready || selected !== pickVeh) return;
+    }
     recSession();
     // leave the cinematic: put the chosen vehicle on the Dhaka–Chattogram highway on a fresh morning
     attract = false; document.body.classList.remove('attract'); requestAnimationFrame(layoutMirrors);   // the mirrors were hidden behind the start screen: measure them again
@@ -9326,11 +9605,17 @@ async function boot(saved) {
   await msg(36, 'হাইওয়ে আর সেতু বসাচ্ছি…', 'Laying highways and bridges'); buildRoadHeights();
   await msg(48, 'ধানক্ষেত রাঙাচ্ছি…', 'Painting the paddy fields'); const isTouch = document.body.classList.contains('touch'); const { tex } = buildGroundTexture(isTouch ? 2048 : 4096);
   await msg(66, 'গ্রাম আর বাজার বসাচ্ছি…', 'Building villages and bazaars'); buildScene(tex); upgradeTipsoiScenery(); upgradeTipsoiRural(); buildDhakaCity(); applyTipsoiQuality(); buildCar(); buildLabels(); buildTipsoiBoards();
-  await msg(80, 'দোকানের সাইনবোর্ড লিখছি…', 'Painting the shop signs'); signAtlas(); await Promise.all([loadTrafficDesigns(),loadBydCar()]); configureBydCar(); if(vehKey==='car')buildCar();   // shop and station signs, drawn once while loading
+  await msg(80, 'দোকানের সাইনবোর্ড লিখছি…', 'Painting the shop signs'); signAtlas(); await loadTrafficDesigns(); configureBydCar();   // shop and station signs, drawn once while loading
   { // compile the bazaar and station materials now, not when the first bazaar appears
     const g = new THREE.BoxGeometry(.01, .01, .01); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
     const tmp = [siteMats().solid, siteMats().thin, signAtlas().shop, signAtlas().station].map(m => { const o = new THREE.Mesh(g, m); o.position.copy(camera.position); scene.add(o); return o; });
-    renderer.compile(scene, camera); tmp.forEach(o => scene.remove(o));
+    try {
+      if (!renderer.getContext().isContextLost()) renderer.compile(scene, camera);
+    } catch (error) {
+      if (!renderer.getContext().isContextLost()) throw error;
+    } finally {
+      tmp.forEach(o => scene.remove(o)); g.dispose();
+    }
   }
   await msg(90, 'ম্যাপ আঁকছি…', 'Drawing the maps');
   initMirrors(); { let on = false; try { on = localStorage.getItem('tipsoi.mirrors') === '1'; } catch (_) { } setMirrors(on); }
@@ -9338,7 +9623,7 @@ async function boot(saved) {
   bigBase = document.createElement('canvas'); bigBase.width = 600; bigBase.height = 832; drawMapBase(bigBase, { labels: true, all: true });
   buildJump(); addDhakaJumpButtons(); bindBigMap();
   const dhaka = cityByName('Dhaka'), ctg = cityByName('Chattogram');
-  if (saved && isFinite(saved.x)) { vehKey = saved.veh || 'car'; buildCar(); teleport(saved.x, saved.z); st.h = saved.h; st.cam = saved.cam || 0; snapCamera(); }
+  if (saved && isFinite(saved.x)) { vehKey = saved.veh || 'car'; if (vehKey === 'car') await ensureBydCar(); buildCar(); teleport(saved.x, saved.z); st.h = saved.h; st.cam = saved.cam || 0; snapCamera(); }
   else { startOnMymensinghHighway(); st.cam = 2; }
   updateHUD();
   requestAnimationFrame(frame);
@@ -9348,7 +9633,7 @@ async function boot(saved) {
   if (saved && saved.started) { $('intro').hidden = true; paused = false; started = true; }
   else { planAttract(); attract = true; document.body.classList.add('attract'); ENV.hour = 17.3; ENV.golden = true; }
   initRecord();
-  window.__ready = true;
+  GAME_PERF.readyMs = Math.round(performance.now()); window.__ready = true; void loadTrafficLods();
 }
 window.claude?.hot?.snapshot?.(() => ({ x: st.x, z: st.z, h: st.h, veh: vehKey, cam: st.cam, started }));
 const start = d => boot(d && d.x !== undefined ? d : null);

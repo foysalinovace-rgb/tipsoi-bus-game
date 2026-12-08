@@ -94,6 +94,20 @@ async function loadBydCar(){
   BYD_CAR.template.traverse(o=>{if(!o.isMesh)return;o.castShadow=!o.material.transparent;o.receiveShadow=true;for(const material of Array.isArray(o.material)?o.material:[o.material]){material.envMap=bydReflection();material.envMapIntensity=.65;}});
   const canvas=document.getElementById('gl');canvas.dataset.bydModel='ready';canvas.dataset.bydModelMeshes=(()=>{let n=0;BYD_CAR.template.traverse(o=>{if(o.isMesh)n++;});return n;})();
 }
+function ensureBydCar() {
+  if (BYD_CAR.template) return Promise.resolve(true);
+  if (!BYD_CAR.loading) {
+    const canvas = document.getElementById('gl');
+    canvas.dataset.bydModel = 'loading';
+    BYD_CAR.loading = loadBydCar().then(() => true).catch(error => {
+      canvas.dataset.bydModel = 'failed';
+      console.warn('BYD model could not load', error);
+      toast('BYD লোড হয়নি। আবার চেষ্টা করুন।',true);
+      return false;
+    }).finally(() => { BYD_CAR.loading = null; });
+  }
+  return BYD_CAR.loading;
+}
 function makeBydCar(parts){
   if(!BYD_CAR.template)throw Error('BYD car model has not loaded');
   const root=BYD_CAR.template.clone(true);root.name='Shemul vai BYD';parts.byd=true;car.userData.byd=true;parts.ext=[];
@@ -110,19 +124,6 @@ function makeBydCar(parts){
   });
   document.getElementById('gl').dataset.playerModel='Shemul vai BYD';
   return root;
-}
-function releaseBydCar(){
-  if(!car?.userData.byd)return;
-  // Damage owns cloned geometry; the template and wheels remain shared across swaps.
-  for(const mesh of carParts.dentable||[])mesh.geometry.dispose();
-  const cockpit=carParts.cockpit;
-  for(const display of [cockpit.speed,cockpit.media])display?.texture.dispose();
-  for(const panel of [cockpit.speed?.panel,cockpit.media?.panel,cockpit.mirrorC,...(carParts.mirrorGlass||[])]){
-    if (!panel) continue;
-    if (!(carParts.dentable||[]).includes(panel)) panel.geometry.dispose();
-    panel.material.dispose();
-  }
-  BYD_MEDIA.audio?.pause();
 }
 function prepareBydDent(parts) {
   const body = parts.bydBody;
