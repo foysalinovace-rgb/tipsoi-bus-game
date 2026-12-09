@@ -7,7 +7,8 @@ const ruralKey=(x,z)=>Math.floor(x/32)+','+Math.floor(z/32);
 function ruralSegmentDistance(x,z,a,b){const dx=b.x-a.x,dz=b.z-a.z,t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));return {d:Math.hypot(x-a.x-dx*t,z-a.z-dz*t),t};}
 function ruralGround(x,z){const n=nearestRoad(x,z,2);return Math.max(surfaceY0(x,z,n),apronY(x,z));}
 function ruralGridAdd(grid,item,x0,z0,x1,z1){for(let z=Math.floor(z0/32);z<=Math.floor(z1/32);z++)for(let x=Math.floor(x0/32);x<=Math.floor(x1/32);x++){const k=x+','+z;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(item);}}
-function accessRoadAt(x,z,padding=0){const radius=Math.ceil(Math.max(0,padding-10)/32),cx=Math.floor(x/32),cz=Math.floor(z/32);let best=null;for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){const list=TIPSOI_ACCESS.grid.get((cx+i)+','+(cz+j));if(!list)continue;for(const s of list){const q=ruralSegmentDistance(x,z,s.a,s.b);if(q.d<s.hw+padding&&(!best||q.d<best.d))best={d:q.d,y:s.a.y+(s.b.y-s.a.y)*q.t,road:{id:'A',name:'Building access road · সংযোগ সড়ক',narrow:false}};}}return best;}
+const ACCESS_ROAD = {id:'A',name:'Building access road · সংযোগ সড়ক',narrow:false};
+function accessRoadAt(x,z,padding=0){const radius=Math.ceil(Math.max(0,padding-10)/32),cx=Math.floor(x/32),cz=Math.floor(z/32);let best=null;for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){const list=TIPSOI_ACCESS.grid.get((cx+i)+','+(cz+j));if(!list)continue;for(const s of list){const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z,L=Math.hypot(dx,dz),t=((x-s.a.x)*dx+(z-s.a.z)*dz)/(L*L),d=Math.abs((x-s.a.x)*dz-(z-s.a.z)*dx)/L;if(t< -padding/L||t>1+padding/L||d>=s.hw+padding)continue;if(!best||d<best.d)best={d,y:s.a.y+(s.b.y-s.a.y)*Math.max(0,Math.min(1,t)),road:ACCESS_ROAD};}}return best;}
 function ruralBuildingAt(x,z,padding=0){const radius=Math.ceil(padding/32),cx=Math.floor(x/32),cz=Math.floor(z/32);for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){const list=TIPSOI_ACCESS.buildingGrid.get((cx+i)+','+(cz+j));if(list)for(const b of list)if(Math.hypot(x-b.x,z-b.z)<b.radius+padding)return true;}return false;}
 function farmPlotAt(x,z,padding=0){for(const p of TIPSOI_FARMS.plots){const dx=x-p.x,dz=z-p.z,u=dx*p.tx+dz*p.tz,v=dx*p.tz-dz*p.tx;if(Math.abs(u)<p.length/2+padding&&Math.abs(v)<p.width/2+padding)return true;}return false;}
 function ruralVegetationBlocked(x,z,padding=8){return !!accessRoadAt(x,z,padding)||farmPlotAt(x,z,padding);}
@@ -18,11 +19,21 @@ function reserveBuildingAccess(x,z,w,d,n){
   for(let a=0;a<8;a++){const t=a*Math.PI/4;if(accessRoadAt(x+Math.cos(t)*radius,z+Math.sin(t)*radius,4))return null;}
   if(accessRoadAt(x,z,radius+4))return null;
   const road=RD[n.ri],a={x:road.xs[n.s]+(road.xs[n.s+1]-road.xs[n.s])*n.t,z:road.zs[n.s]+(road.zs[n.s+1]-road.zs[n.s])*n.t};
-  const length=Math.hypot(x-a.x,z-a.z);if(length<d/2+road.hw+5)return null;
+  const width=carriagewayHalfWidth(road,n.s)*(1-n.t)+carriagewayHalfWidth(road,n.s+1)*n.t;
+  const length=Math.hypot(x-a.x,z-a.z);if(length<d/2+width+5)return null;
   const tx=(x-a.x)/length,tz=(z-a.z)/length;
-  const start={x:a.x+tx*(road.hw-.3),z:a.z+tz*(road.hw-.3)},end={x:x-tx*(d/2+.9),z:z-tz*(d/2+.9)};
-  const points=[],steps=Math.max(2,Math.ceil(Math.hypot(end.x-start.x,end.z-start.z)/5));
-  for(let k=0;k<=steps;k++){const t=k/steps,px=start.x+(end.x-start.x)*t,pz=start.z+(end.z-start.z)*t;if(isWater(px,pz)||ruralBuildingAt(px,pz,3.3)||siteBlocksPoint(nearestRoad(px,pz,2),px,pz))return null;points.push({x:px,z:pz,y:ruralGround(px,pz)+.075});}
+  const joint=Math.max(0,width-1),start={x:a.x+tx*joint,z:a.z+tz*joint},end={x:x-tx*(d/2+.9),z:z-tz*(d/2+.9)};
+  const points=[],travel=Math.hypot(end.x-start.x,end.z-start.z);
+  if(travel<.2)return null;
+  for(let distance=0;;distance=Math.min(travel,distance+(distance<9?1:5))){
+    const t=distance/travel,px=start.x+(end.x-start.x)*t,pz=start.z+(end.z-start.z)*t;
+    if(isWater(px,pz)||ruralBuildingAt(px,pz,3.3)||siteBlocksPoint(nearestRoad(px,pz,2),px,pz))return null;
+    const deck=drivingRoadAt(px,pz);
+    // Keep the first metres above the shared shoulder top, then grade down to the field.
+    const y=deck?deck.y-.012:Math.max(ruralGround(px,pz)+.16,n.y-.012-Math.max(0,distance-3)*.12);
+    points.push({x:px,z:pz,y});
+    if(distance===travel)break;
+  }
   const b={x,z,radius,w,d,y:ruralGround(x,z),yaw:Math.atan2(-tx,-tz),entrance:end};TIPSOI_ACCESS.buildings.push(b);ruralGridAdd(TIPSOI_ACCESS.buildingGrid,b,x-radius-5,z-radius-5,x+radius+5,z+radius+5);
   TIPSOI_ACCESS.paths.push(points);
   for(let k=1;k<points.length;k++){const s={a:points[k-1],b:points[k],hw:2.8};TIPSOI_ACCESS.segments.push(s);ruralGridAdd(TIPSOI_ACCESS.grid,s,Math.min(s.a.x,s.b.x)-14,Math.min(s.a.z,s.b.z)-14,Math.max(s.a.x,s.b.x)+14,Math.max(s.a.z,s.b.z)+14);}

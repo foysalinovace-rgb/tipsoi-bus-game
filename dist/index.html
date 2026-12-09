@@ -1142,7 +1142,8 @@ const ruralKey=(x,z)=>Math.floor(x/32)+','+Math.floor(z/32);
 function ruralSegmentDistance(x,z,a,b){const dx=b.x-a.x,dz=b.z-a.z,t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));return {d:Math.hypot(x-a.x-dx*t,z-a.z-dz*t),t};}
 function ruralGround(x,z){const n=nearestRoad(x,z,2);return Math.max(surfaceY0(x,z,n),apronY(x,z));}
 function ruralGridAdd(grid,item,x0,z0,x1,z1){for(let z=Math.floor(z0/32);z<=Math.floor(z1/32);z++)for(let x=Math.floor(x0/32);x<=Math.floor(x1/32);x++){const k=x+','+z;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(item);}}
-function accessRoadAt(x,z,padding=0){const radius=Math.ceil(Math.max(0,padding-10)/32),cx=Math.floor(x/32),cz=Math.floor(z/32);let best=null;for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){const list=TIPSOI_ACCESS.grid.get((cx+i)+','+(cz+j));if(!list)continue;for(const s of list){const q=ruralSegmentDistance(x,z,s.a,s.b);if(q.d<s.hw+padding&&(!best||q.d<best.d))best={d:q.d,y:s.a.y+(s.b.y-s.a.y)*q.t,road:{id:'A',name:'Building access road · সংযোগ সড়ক',narrow:false}};}}return best;}
+const ACCESS_ROAD = {id:'A',name:'Building access road · সংযোগ সড়ক',narrow:false};
+function accessRoadAt(x,z,padding=0){const radius=Math.ceil(Math.max(0,padding-10)/32),cx=Math.floor(x/32),cz=Math.floor(z/32);let best=null;for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){const list=TIPSOI_ACCESS.grid.get((cx+i)+','+(cz+j));if(!list)continue;for(const s of list){const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z,L=Math.hypot(dx,dz),t=((x-s.a.x)*dx+(z-s.a.z)*dz)/(L*L),d=Math.abs((x-s.a.x)*dz-(z-s.a.z)*dx)/L;if(t< -padding/L||t>1+padding/L||d>=s.hw+padding)continue;if(!best||d<best.d)best={d,y:s.a.y+(s.b.y-s.a.y)*Math.max(0,Math.min(1,t)),road:ACCESS_ROAD};}}return best;}
 function ruralBuildingAt(x,z,padding=0){const radius=Math.ceil(padding/32),cx=Math.floor(x/32),cz=Math.floor(z/32);for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){const list=TIPSOI_ACCESS.buildingGrid.get((cx+i)+','+(cz+j));if(list)for(const b of list)if(Math.hypot(x-b.x,z-b.z)<b.radius+padding)return true;}return false;}
 function farmPlotAt(x,z,padding=0){for(const p of TIPSOI_FARMS.plots){const dx=x-p.x,dz=z-p.z,u=dx*p.tx+dz*p.tz,v=dx*p.tz-dz*p.tx;if(Math.abs(u)<p.length/2+padding&&Math.abs(v)<p.width/2+padding)return true;}return false;}
 function ruralVegetationBlocked(x,z,padding=8){return marketReservedAt(x,z,padding)||roadsideReservedAt(x,z,padding)||roadEntranceClearance(x,z,padding)||!!dhakaExitAt(x,z,padding)||dhakaContains(x,z,8)||!!accessRoadAt(x,z,padding)||farmPlotAt(x,z,padding);}
@@ -1153,11 +1154,21 @@ function reserveBuildingAccess(x,z,w,d,n){ if(marketReservedAt(x,z,Math.hypot(w,
   for(let a=0;a<8;a++){const t=a*Math.PI/4;if(accessRoadAt(x+Math.cos(t)*radius,z+Math.sin(t)*radius,4))return null;}
   if(accessRoadAt(x,z,radius+4))return null;
   const road=RD[n.ri],a={x:road.xs[n.s]+(road.xs[n.s+1]-road.xs[n.s])*n.t,z:road.zs[n.s]+(road.zs[n.s+1]-road.zs[n.s])*n.t};
-  const length=Math.hypot(x-a.x,z-a.z);if(length<d/2+road.hw+5)return null;
+  const width=carriagewayHalfWidth(road,n.s)*(1-n.t)+carriagewayHalfWidth(road,n.s+1)*n.t;
+  const length=Math.hypot(x-a.x,z-a.z);if(length<d/2+width+5)return null;
   const tx=(x-a.x)/length,tz=(z-a.z)/length;
-  const start={x:a.x+tx*(road.hw-.3),z:a.z+tz*(road.hw-.3)},end={x:x-tx*(d/2+.9),z:z-tz*(d/2+.9)};
-  const points=[],steps=Math.max(2,Math.ceil(Math.hypot(end.x-start.x,end.z-start.z)/5));
-  for(let k=0;k<=steps;k++){const t=k/steps,px=start.x+(end.x-start.x)*t,pz=start.z+(end.z-start.z)*t;if(isWater(px,pz)||marketReservedAt(px,pz,3.5)||ruralBuildingAt(px,pz,3.3)||roadsideReservedAt(px,pz,3.5)||siteBlocksPoint(nearestRoad(px,pz,2),px,pz))return null;points.push({x:px,z:pz,y:ruralGround(px,pz)+.075});}
+  const joint=Math.max(0,width-1),start={x:a.x+tx*joint,z:a.z+tz*joint},end={x:x-tx*(d/2+.9),z:z-tz*(d/2+.9)};
+  const points=[],travel=Math.hypot(end.x-start.x,end.z-start.z);
+  if(travel<.2)return null;
+  for(let distance=0;;distance=Math.min(travel,distance+(distance<9?1:5))){
+    const t=distance/travel,px=start.x+(end.x-start.x)*t,pz=start.z+(end.z-start.z)*t;
+    if(isWater(px,pz)||marketReservedAt(px,pz,3.5)||ruralBuildingAt(px,pz,3.3)||roadsideReservedAt(px,pz,3.5)||siteBlocksPoint(nearestRoad(px,pz,2),px,pz))return null;
+    const deck=drivingRoadAt(px,pz);
+    // Keep the first metres above the shared shoulder top, then grade down to the field.
+    const y=deck?deck.y-.012:Math.max(ruralGround(px,pz)+.16,n.y-.012-Math.max(0,distance-3)*.12);
+    points.push({x:px,z:pz,y});
+    if(distance===travel)break;
+  }
   const b={x,z,radius,w,d,y:ruralGround(x,z),yaw:Math.atan2(-tx,-tz),entrance:end};TIPSOI_ACCESS.buildings.push(b);ruralGridAdd(TIPSOI_ACCESS.buildingGrid,b,x-radius-5,z-radius-5,x+radius+5,z+radius+5);
   TIPSOI_ACCESS.paths.push(points);
   for(let k=1;k<points.length;k++){const s={a:points[k-1],b:points[k],hw:2.8};TIPSOI_ACCESS.segments.push(s);ruralGridAdd(TIPSOI_ACCESS.grid,s,Math.min(s.a.x,s.b.x)-14,Math.min(s.a.z,s.b.z)-14,Math.max(s.a.x,s.b.x)+14,Math.max(s.a.z,s.b.z)+14);}
@@ -1913,6 +1924,7 @@ const DHAKA_LAYOUT={
   }
 };
 const DHAKA={cx:0,cz:0,x0:-265,x1:335,z0:-485,z1:535,cols:[-3,-2,-1,0,1,2,3,4],rows:[],roads:[],group:null,buildings:0,entrances:[],metro:0,originalRoads:0,adSites:[],gates:[],exitGrid:new Map(),treeSites:[]};
+const DHAKA_LANDMARKS={'0,-1':'বাংলাদেশ জাতীয় জাদুঘর','-1,-1':'কেন্দ্রীয় শহীদ মিনার','-1,1':'কার্জন হল','3,-1':'জাতীয় সংসদ ভবন','-3,-1':'শাপলা চত্বর'};
 const ROAD_ENTRANCES={grid:new Map()};
 function dhakaContains(x,z,margin=0){return x-DHAKA.cx>DHAKA.x0-margin&&x-DHAKA.cx<DHAKA.x1+margin&&z-DHAKA.cz>DHAKA.z0-margin&&z-DHAKA.cz<DHAKA.z1+margin;}
 function dhakaHeight(x,z){return Math.max(0,heightAt(x,z))+.34;}
@@ -1927,7 +1939,11 @@ function installDhakaRoads(){
   };
   for(const c of DHAKA.cols)add(c===0?'Dhaka Metro Avenue · মেট্রোরেল এভিনিউ':`Dhaka Avenue ${c+4}` ,[[c*70,-465],[c*70,515]],c===0?22.4:14,'avenue',c);
   for(const row of DHAKA.rows)add(dhakaDistrict(0,row)[0]+' সড়ক',[[-245,180-row*52],[315,180-row*52]],14,'street',row);
-  add('Dhaka City Ring · ঢাকা নগর সরণি',[[-245,-465],[315,-465],[315,515],[-245,515],[-245,-465]],24,'ring',0);
+  const ring=[];
+  for(const [x,z,from] of [[-225,-445,Math.PI],[295,-445,1.5*Math.PI],[295,495,0],[-225,495,.5*Math.PI]])
+    for(let i=0;i<=8;i++){const a=from+Math.PI*i/16;ring.push([x+20*Math.cos(a),z+20*Math.sin(a)]);}
+  ring.push(ring[0]);
+  add('Dhaka City Ring · ঢাকা নগর সরণি',ring,24,'ring',0);
   // Gateways join the retained national roads at their actual projected position.
   for(const [x,z] of [[0,-465],[0,515],[-245,24],[315,336]]){
     let best=null;for(let ri=0;ri<DHAKA.originalRoads;ri++){const r=RD[ri];if(r.narrow)continue;for(let i=1;i<r.N;i++){const a={x:r.xs[i-1]-DHAKA.cx,z:r.zs[i-1]-DHAKA.cz},b={x:r.xs[i]-DHAKA.cx,z:r.zs[i]-DHAKA.cz},p=ruralSegmentDistance(x,z,a,b);if(!best||p.d<best.d)best={d:p.d,x:a.x+(b.x-a.x)*p.t,z:a.z+(b.z-a.z)*p.t};}}
@@ -1948,14 +1964,13 @@ function roadEntranceClearance(x,z,padding=0){const items=ROAD_ENTRANCES.grid.ge
 function dhakaTreeAllowed(x,z,crown=2){if(roadsideReservedAt(x,z,crown+2)||roadEntranceClearance(x,z,crown))return false;const n=nearestRoad(x,z,1);return n.d>n.hw+crown+2&&!dhakaExitAt(x,z,crown+2);}
 function dhakaExitWidth(r,i){let width=r.w;if(r.wet&&r.wet[i]||r.br&&r.br[i]>.05)return width;for(const g of DHAKA.gates)if(RD[g.ri]===r){const t=Math.max(0,Math.min(1,(160-Math.abs(r.cum[i]-g.s))/110));width=Math.max(width,r.w+(28-r.w)*t*t*(3-2*t));}return width;}
 function dhakaExitAt(x,z,padding=0){const items=DHAKA.exitGrid.get(Math.floor(x/64)+','+Math.floor(z/64))||[];let best=null;for(const s of items){const p=ruralSegmentDistance(x,z,s.a,s.b),hw=s.aw+(s.bw-s.aw)*p.t;if(p.d<hw+padding&&(!best||p.d<best.d))best={d:p.d,y:s.a.y+(s.b.y-s.a.y)*p.t,road:s.road};}return best;}
-function buildDhakaExitLanes(hard,white){
-  const strips=[];DHAKA.exitGrid.clear();let count=0;
+function buildDhakaExitLanes(){
+  DHAKA.exitGrid.clear();let count=0;
   for(const ri of new Set(DHAKA.gates.map(g=>g.ri))){const r=RD[ri];for(let i=1;i<r.N;i++){const aw=dhakaExitWidth(r,i-1),bw=dhakaExitWidth(r,i);if(aw<=r.w+.01&&bw<=r.w+.01)continue;
-    const a={x:r.xs[i-1],z:r.zs[i-1],y:r.ys[i-1]+.055},b={x:r.xs[i],z:r.zs[i],y:r.ys[i]+.055},L=Math.hypot(b.x-a.x,b.z-a.z),s={a,b,aw:aw/2,bw:bw/2,hw:Math.max(aw,bw)/2,road:r};roadClearanceIndex(DHAKA.exitGrid,s);const part=ribbon([a.x,b.x],[a.z,b.z],k=>k?bw:aw,k=>k?b.y:a.y,true,[r.cum[i-1],r.cum[i]]);for(let k=0;k<part.uv.length;k+=2){part.uv[k]*=Math.max(aw,bw)/7;part.uv[k+1]*=3;}strips.push(part);count++;
-    const x=(a.x+b.x)/2,z=(a.z+b.z)/2,y=(a.y+b.y)/2,yaw=Math.atan2(b.x-a.x,b.z-a.z),tx=(b.x-a.x)/L,tz=(b.z-a.z)/L;hard.box(.17,.018,L,x,y+.025,z,'#e2ba38',0,yaw);if((aw+bw)/2>21&&i%2===0)for(const side of [-1,1])white.box(.14,.018,Math.min(4,L),x+tz*side*6.8,y+.025,z-tx*side*6.8,'#ecece1',0,yaw);
-    for(const side of [-1,1]){const edge=(p,w)=>[p.x+tz*side*w/2,p.y-.015,p.z-tx*side*w/2],ea=edge(a,aw),eb=edge(b,bw);if(dhakaContains(ea[0],ea[2])&&dhakaContains(eb[0],eb[2]))continue;const toe=e=>{const d=2+Math.max(0,e[1]-heightAt(e[0],e[2]))*2,xx=e[0]+tz*side*d,zz=e[2]-tx*side*d;return [xx,Math.max(-.2,heightAt(xx,zz))+.025,zz];},ta=toe(ea),tb=toe(eb);if(side>0)hard.quad(ea,eb,tb,ta,'#a99c78');else hard.quad(eb,ea,ta,tb,'#a99c78');}
+    const a={x:r.xs[i-1],z:r.zs[i-1],y:r.ys[i-1]},b={x:r.xs[i],z:r.zs[i],y:r.ys[i]};
+    const s={a,b,aw:aw/2,bw:bw/2,hw:Math.max(aw,bw)/2,road:r};roadClearanceIndex(DHAKA.exitGrid,s);count++;
   }}
-  if(strips.length){const mesh=new THREE.Mesh(combine(strips),new THREE.MeshLambertMaterial({map:dhakaAsphalt(),polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-6}));mesh.receiveShadow=true;DHAKA.group.add(mesh);ENV.roadMats.push(mesh.material);}document.getElementById('gl').dataset.dhakaExitGates=DHAKA.gates.length;document.getElementById('gl').dataset.dhakaExitSegments=count;
+  document.getElementById('gl').dataset.dhakaExitGates=DHAKA.gates.length;document.getElementById('gl').dataset.dhakaExitSegments=count;
 }
 function buildDhakaBillboards(materials){
   DHAKA.adSites=DHAKA.adSites.filter(p=>!billboardRoadOverlap(p,4.4,.35));
@@ -1979,28 +1994,37 @@ function dhakaBrickMaterial(){const t=sceneryTexture((g,s)=>{g.fillStyle='#b7604
 vec3 bs=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));vUv=uv*vec2(abs(normal.x)>.5?bs.z:bs.x,bs.y)/3.3;
 #endif`);};m.customProgramCacheKey=()=> 'dhaka-brick-v1';return m;}
 function buildDhakaCity(){
-  const group=new THREE.Group();DHAKA.group=group;scene.add(group);const hard=new GB(),dark=new GB(),yellow=new GB(),white=new GB(),metal=new GB(),trees=new GB();const lanes=[],walks=[],buildingData=[],shopData=[],signs=[],curbs=[];
+  const group=new THREE.Group();DHAKA.group=group;scene.add(group);const hard=new GB(),dark=new GB(),yellow=new GB(),white=new GB(),metal=new GB(),trees=new GB();const walks=[],buildingData=[],shopData=[],signs=[],curbs=[];
   const Y=new THREE.Vector3(0,1,0),m=new THREE.Matrix4(),q=new THREE.Quaternion(),v=new THREE.Vector3(),scale=new THREE.Vector3();
   const plane=(list,x,z,w,d,y)=>list.push({x,z,w,d,y});
-  buildDhakaExitLanes(hard,white);
+  buildDhakaExitLanes();
   planMetroEntrances();
   const streetCross=(r,x,z,extra=0)=>DHAKA.roads.some(o=>o!==r&&((r.axis==='avenue'&&o.axis==='street'&&Math.abs(z-o.zs[0])<o.hw+extra)||(r.axis==='street'&&o.axis==='avenue'&&Math.abs(x-o.xs[0])<o.hw+extra)));
   // Road surfaces share the engine's height field, traction and map routing.
-  for(const r of DHAKA.roads){const strip=ribbon(r.xs,r.zs,()=>r.w,i=>r.ys[i]+.025,true,r.cum);for(let i=0;i<strip.uv.length;i+=2){strip.uv[i]*=r.w/7;strip.uv[i+1]*=3;}lanes.push(strip);if(r.axis!=='avenue'&&r.axis!=='street')continue;
-    for(let s=0;s<r.N-1;s++){const x=(r.xs[s]+r.xs[s+1])/2,z=(r.zs[s]+r.zs[s+1])/2,y=(r.ys[s]+r.ys[s+1])/2,along=r.cum[s],L=r.cum[s+1]-along,tx=r.tx[s],tz=r.tz[s],yaw=Math.atan2(tx,tz);if(streetCross(r,x,z,4))continue;
-      for(const side of [-1,1]){const wx=x+tz*side*(r.hw+2),wz=z-tx*side*(r.hw+2);if(dhakaExitAt(wx,wz,L/2+2))continue;walks.push({x:wx,z:wz,w:4,d:L+.1,y:y+.13,yaw,side});
-        for(let k=0;k<L;k+=1.8){const px=r.xs[s]+tx*k+tz*side*(r.hw+.16),pz=r.zs[s]+tz*k-tx*side*(r.hw+.16);curbs.push({x:px,z:pz,y:y+.12,len:Math.min(1.8,L-k),yaw,yellow:Math.floor((along+k)/1.8)%2});}
+  for(const r of DHAKA.roads){if(r.axis!=='avenue'&&r.axis!=='street')continue;
+    for(let s=0;s<r.N-1;s++){const x=(r.xs[s]+r.xs[s+1])/2,z=(r.zs[s]+r.zs[s+1])/2,y=(r.ys[s]+r.ys[s+1])/2,along=r.cum[s],L=r.cum[s+1]-along,tx=r.tx[s],tz=r.tz[s],yaw=Math.atan2(tx,tz);
+      for(const side of [-1,1]){const wx=x+tz*side*(r.hw+2.035),wz=z-tx*side*(r.hw+2.035);walks.push({x:wx,z:wz,w:4,d:L,y:y+.13,yaw,side,grade:(r.ys[s+1]-r.ys[s])/L});
+        for(let k=0;k<L;k+=1.8){const len=Math.min(1.8,L-k),at=k+len/2,px=r.xs[s]+tx*at+tz*side*(r.hw+.17),pz=r.zs[s]+tz*at-tx*side*(r.hw+.17);curbs.push({x:px,z:pz,y:r.ys[s]+(r.ys[s+1]-r.ys[s])*at/L+.142,len,yaw,yellow:Math.floor((along+k)/1.8)%2});}
       }
+      if(streetCross(r,x,z,L/2+2)||roadsideCrossingNear(r,x,z,L/2+2))continue;
       if(r.axis==='avenue'&&r.index===0&&!dhakaExitAt(x,z,2)){hard.box(2.8,.16,L,x,y+.08,z,'#c8c6b5');for(const sd of [-1,1])(Math.floor(along/4)%2?yellow:dark).box(.18,.24,L,x+sd*1.4,y+.12,z,Math.floor(along/4)%2?'#ebc739':'#292d27');if(s%3===0&&!roadEntranceClearance(x,z,1))trees.ball(.48,x,y+.35,z,'#66834b',.65,1.3);}
-      for(const off of r.w>20?[-7.4,-3.7,3.7,7.4]:[-3.5,3.5])if(Math.floor(along/6)%2===0)white.box(.1,.018,Math.min(3,L),x+tz*off,y+.05,z-tx*off,'#deded4',0,yaw);
+      for(const off of r.w>20?[-7.4,-3.7,3.7,7.4]:[-3.5,3.5]){
+        const pitch=-Math.atan2(r.ys[s+1]-r.ys[s],L);
+        for(let at=Math.ceil(along/6)*6;at+3<=along+L;at+=6){const t=(at+1.5-along)/L;white.box(.1,.012,3,r.xs[s]+tx*t*L+tz*off,r.ys[s]+t*(r.ys[s+1]-r.ys[s])+.012,r.zs[s]+tz*t*L-tx*off,'#deded4',pitch,yaw);}
+      }
     }
   }
   // Street-facing blocks, clear door approaches and ground-floor shop fronts.
   for(const col of DHAKA.cols)for(const row of DHAKA.rows)for(const side of [-1,1]){
-    const r=DHAKA.roads.find(r=>r.axis==='avenue'&&r.index===col),[name,look]=dhakaDistrict(col,row),z=DHAKA.cz+180-row*52+25.8,x=DHAKA.cx+col*70+side*(r.hw+11.3),w=11.5,d=18;
-    const n=nearestRoad(x,z,2);if(n.d<n.hw+10||roadsideReservedAt(x,z,11)||dhakaExitAt(x,z,11)||isWater(x,z)||!dhakaContains(x,z, -8))continue;
+    const r=DHAKA.roads.find(r=>r.axis==='avenue'&&r.index===col),[name,look]=dhakaDistrict(col,row),baseZ=DHAKA.cz+180-row*52+25.8,baseX=DHAKA.cx+col*70+side*(r.hw+11.3),w=11.5,d=18;
+    const n=nearestRoad(baseX,baseZ,2);if(n.d<n.hw+10||roadsideReservedAt(baseX,baseZ,11)||dhakaExitAt(baseX,baseZ,11)||isWater(baseX,baseZ)||!dhakaContains(baseX,baseZ,-8))continue;
+    const campus=look==='campus'&&hash2(col,row)>.35,landmark=col===0&&DHAKA_LANDMARKS[row+','+side];
+    const footprintZ=campus||landmark?11.3:6.3;
+    const placement=dhakaBuildingPlacement(baseX,baseZ,9.4,footprintZ,side);
+    if(!placement)continue;
+    const {x,z}=placement;
     if(col===0&&buildDhakaLandmark(row,side,x,z,hard,dark,trees,signs)){DHAKA.entrances.push({x:DHAKA.cx+side*(r.hw+2.3),z,along:'z'});continue;}
-    const campus=look==='campus'&&hash2(col,row)>.35;if(campus){const yy=dhakaHeight(x,z);hard.box(17,.16,22,x,yy-.05,z,'#84936b');for(let k=0;k<3;k++){const zz=z-7+k*7;if(!dhakaTreeAllowed(x,zz,2.5))continue;DHAKA.treeSites.push({x,z:zz,r:2.5});trees.cyl(.13,3,x,yy+1.5,zz,'#766246',7);trees.ball(2,x,yy+4,zz,'#4a7649',1.2,.9);}for(let k=0;k<10;k++)metal.box(.07,1.1,.07,x-side*8.5,yy+.65,z-10+k*2.2,'#28463c');metal.box(.08,.08,22,x-side*8.5,yy+1.1,z,'#28463c');continue;}
+    if(campus){const yy=dhakaHeight(x,z);hard.box(17,.16,22,x,yy-.05,z,'#84936b');for(let k=0;k<3;k++){const zz=z-7+k*7;if(!dhakaTreeAllowed(x,zz,2.5))continue;DHAKA.treeSites.push({x,z:zz,r:2.5});trees.cyl(.13,3,x,yy+1.5,zz,'#766246',7);trees.ball(2,x,yy+4,zz,'#4a7649',1.2,.9);}for(let k=0;k<10;k++)metal.box(.07,1.1,.07,x-side*8.5,yy+.65,z-10+k*2.2,'#28463c');metal.box(.08,.08,22,x-side*8.5,yy+1.1,z,'#28463c');continue;}
     const seed=col*81+row,lookH=look==='office'||look==='posh'?27:look==='old'?9:17,h=lookH+hash2(seed,21)*12,y=dhakaHeight(x,z),yaw=side>0?-Math.PI/2:Math.PI/2;
     buildingData.push({x,z,y,h,w,d,yaw,brick:look==='old'||look==='campus'||hash2(seed,7)<.35,seed});DHAKA.buildings++;
     if(col%2===0&&row%3===0&&h>13)DHAKA.adSites.push({x:x-side*(d/2+.3),y:y+8.4,z,yaw});
@@ -2011,24 +2035,49 @@ function buildDhakaCity(){
     if(h>22){hard.cyl(1.05,1.7,x+2,y+h+1.1,z+2,'#525c5c',10);hard.box(1.3,.8,.55,x-side*(d/2+.25),y+5.4,z+3,'#c7c6bc');}
     dark.box(.14,2.45,1.5,x-side*(d/2+.07),y+1.25,z,'#253b38');
   }
-  for(const c of curbs)if(!dhakaEntranceAt(c.x,c.z)&&!dhakaExitAt(c.x,c.z,1))(c.yellow?yellow:dark).box(.28,.27,c.len,c.x,c.y,c.z,c.yellow?'#f4ca37':'#242928',0,c.yaw);
-  const surfaceMaterial=new THREE.MeshLambertMaterial({map:dhakaAsphalt(),polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-5});const roadMesh=new THREE.Mesh(combine(lanes),surfaceMaterial);roadMesh.receiveShadow=true;group.add(roadMesh);ENV.roadMats.push(surfaceMaterial);
+  for(const c of curbs)if(!dhakaEntranceAt(c.x,c.z)){
+    const pieces=clipDhakaPaving(c.x,c.z,Math.abs(c.yaw)>.5?c.len:.27,Math.abs(c.yaw)>.5?.27:c.len,c.y);
+    const bank=c.yellow?yellow:dark,color=c.yellow?'#f4ca37':'#242928';
+    for(const p of pieces)for(let j=1;j<p.length-1;j++)bank.tri([p[0].x,p[0].y,p[0].z],[p[j].x,p[j].y,p[j].z],[p[j+1].x,p[j+1].y,p[j+1].z],color);
+  }
   const footTex=sceneryTexture((g,s)=>{g.fillStyle='#9d8d76';g.fillRect(0,0,s,s);for(let j=0;j<16;j++)for(let i=-1;i<8;i++){g.fillStyle=(i+j)%3?'#ab7560':'#aaa18a';g.fillRect(i*36+(j%2?18:0)+1,j*16+1,34,14);}detailNoise(g,s,83,1800);});
-  const footMat=new THREE.MeshLambertMaterial({map:footTex});footMat.onBeforeCompile=shader=>{shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
-#ifdef USE_INSTANCING
-vUv=(instanceMatrix*vec4(position,1.0)).xz/4.0;
-#endif`);};footMat.customProgramCacheKey=()=> 'dhaka-paving-world-v1';
-  const foot=dhakaInstances(new THREE.BoxGeometry(1,1,1),footMat,walks.length,group);walks.forEach((p,i)=>{q.setFromAxisAngle(Y,p.yaw||0);m.compose(v.set(p.x,p.y-.11,p.z),q,scale.set(p.w,.22,p.d));foot.setMatrixAt(i,m);});foot.receiveShadow=true;
+  const marketWalks=[],paving=[];
+  for(const w of walks){
+    const horizontal=Math.abs(w.yaw||0)>.5;
+    const pieces=clipDhakaPaving(w.x,w.z,horizontal?w.d:w.w,horizontal?w.w:w.d,w.y);
+    if(w.side&&pieces.length===1&&Math.abs(pavingArea(pieces[0])-w.w*w.d)<.025)marketWalks.push(w);
+    const tx=Math.sin(w.yaw||0),tz=Math.cos(w.yaw||0);
+    for(const p of pieces)for(const pt of p)pt.y=w.y+((pt.x-w.x)*tx+(pt.z-w.z)*tz)*(w.grade||0);
+    paving.push(...pieces);
+  }
+  indexDhakaWalks(paving);
+  for(const pieces of paving)for(let i=0;i<pieces.length;i++){
+    const a=pieces[i],b=pieces[(i+1)%pieces.length];
+    if(Math.hypot(b.x-a.x,b.z-a.z)<.015)continue;
+    hard.quad([b.x,b.y,b.z],[a.x,a.y,a.z],[a.x,Math.min(a.y-.12,heightAt(a.x,a.z)),a.z],[b.x,Math.min(b.y-.12,heightAt(b.x,b.z)),b.z],'#947e69');
+  }
+  const footMat=new THREE.MeshLambertMaterial({map:footTex,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+  const foot=new THREE.Mesh(combine([roadPolygonGeometry(paving,p=>[p.x/4,p.z/4])]),footMat);group.add(foot);foot.receiveShadow=true;
   const facadeMats=tipsoiBuildingMaterial(),brick=dhakaBrickMaterial();for(const isBrick of [false,true]){const data=buildingData.filter(p=>p.brick===isBrick),g=new THREE.BoxGeometry(1,1,1);if(!isBrick)g.groups.forEach(a=>a.materialIndex=a.materialIndex===2||a.materialIndex===3?1:0);const im=dhakaInstances(g,isBrick?brick:facadeMats,data.length,group);data.forEach((b,i)=>{q.setFromAxisAngle(Y,b.yaw);m.compose(v.set(b.x,b.y+b.h/2,b.z),q,scale.set(b.w,b.h,b.d));im.setMatrixAt(i,m);im.setColorAt(i,new THREE.Color(b.brick?'#ffffff':['#e1d2bd','#b9c8c5','#d0c5b2'][Math.abs(b.seed)%3]));});im.castShadow=im.receiveShadow=true;}
   buildDhakaShops(shopData,group);buildDhakaMetro(hard,dark,metal,signs);buildDhakaStreetDetails(hard,metal,white,trees,signs);
   for(const g of [hard,dark,yellow,white,metal,trees]){const mesh=new THREE.Mesh(g.geometry(),new THREE.MeshLambertMaterial({vertexColors:true}));mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);}
   for(const s of signs)dhakaSign(s.text,s.x,s.y,s.z,s.yaw,s.w,s.h,group);
-  buildFootpathMarkets(walks);
+  buildFootpathMarkets(marketWalks);
   const cv=document.getElementById('gl');cv.dataset.dhakaRoads=DHAKA.roads.length;cv.dataset.dhakaBuildings=DHAKA.buildings;cv.dataset.dhakaDistricts=DHAKA.rows.length*DHAKA.cols.length;cv.dataset.dhakaMetroPiers=DHAKA.metro;
+}
+function dhakaBuildingPlacement(x,z,hx,hz,side){
+  const area=4*hx*hz;
+  for(const dx of [0,4,8,12,16])for(const dz of [0,7,-7,13,-13,18,-18]){
+    const px=x+side*dx,pz=z+dz;
+    if(!dhakaContains(px,pz,-8)||isWater(px,pz)||!roadsideStaticFootprintClear(px,pz,hx,hz,0,.35))continue;
+    const clear=clipDhakaPaving(px,pz,2*hx,2*hz,0).reduce((sum,p)=>sum+pavingArea(p),0);
+    if(clear>=area-.015)return {x:px,z:pz};
+  }
+  return null;
 }
 function dhakaEntranceAt(x,z){return DHAKA.entrances.some(p=>Math.abs(p.x-x)<4&&Math.abs(p.z-z)<2.2);}
 function buildDhakaLandmark(row,side,x,z,hard,dark,trees,signs){
-  const key=row+','+side,name=({'0,-1':'বাংলাদেশ জাতীয় জাদুঘর','-1,-1':'কেন্দ্রীয় শহীদ মিনার','-1,1':'কার্জন হল','3,-1':'জাতীয় সংসদ ভবন','-3,-1':'শাপলা চত্বর'})[key];if(!name)return false;
+  const key=row+','+side,name=DHAKA_LANDMARKS[key];if(!name)return false;
   const y=dhakaHeight(x,z),front=x-side*9.2,yaw=side>0?-Math.PI/2:Math.PI/2;
   hard.box(18,.22,22,x,y+.02,z,'#c5bea9');
   if(key==='-1,-1'){
@@ -2052,8 +2101,13 @@ function buildDhakaShops(data,group){const c=document.createElement('canvas');c.
 }
 function buildDhakaMetro(hard,dark,metal,signs){buildDhakaMetroLine(hard,dark,metal,signs);}
 function buildDhakaStreetDetails(hard,metal,white,trees,signs){
-  for(const row of DHAKA.rows){const z=DHAKA.cz+180-row*52,y=dhakaHeight(DHAKA.cx,z);for(const side of [-1,1])for(let k=-8;k<=8;k++)white.box(.5,.02,3,DHAKA.cx+side*17+k*.65,y+.065,z+side*15,'#e4e2d6');
-    if(row%3===0)for(const side of [-1,1]){const x=DHAKA.cx+side*15.8;metal.box(.13,6.3,.13,x,y+3.2,z+18,'#545a56');signs.push({text:dhakaDistrict(0,row)[0],x,y:y+5.5,z:z+18,yaw:0,w:8,h:1.4});}
+  for(const row of DHAKA.rows){const z=DHAKA.cz+180-row*52,y=dhakaHeight(DHAKA.cx,z),street=DHAKA.roads.find(r=>r.axis==='street'&&r.index===row);
+    for(const side of [-1,1]){
+      const x=DHAKA.cx+side*14.5;
+      for(let k=-7;k<=7;k++)dhakaRoadPaint(white,street,x,z+k*.79,2.6,.44,'#e4e2d6');
+      dhakaRoadPaint(white,street,x+side*3,z+side*3.5,.23,5.8,'#e4e2d6');
+    }
+    if(row%3===0)for(const side of [-1,1]){const x=DHAKA.cx+side*15.8;if(roadsideRoadAt(x,z+18,.5))continue;metal.box(.13,6.3,.13,x,y+3.2,z+18,'#545a56');signs.push({text:dhakaDistrict(0,row)[0],x,y:y+5.5,z:z+18,yaw:0,w:8,h:1.4});}
     for(const col of DHAKA.cols){const x=DHAKA.cx+col*70+18,zz=z+20,n=nearestRoad(x,zz,1);if(roadsideReservedAt(x,zz,1)||isWater(x,zz)||n.d<n.hw+1||dhakaExitAt(x,zz,1))continue;const yy=dhakaHeight(x,zz);metal.cyl(.12,8.1,x,yy+4.05,zz,'#707b75',8);metal.box(2.4,.13,.2,x-1.1,yy+8,zz,'#5e6d65');white.box(.7,.1,.35,x-2,yy+7.9,zz,'#e3e3ca');
       if((col+row)%3===0&&dhakaTreeAllowed(x,zz+6,2.2)){DHAKA.treeSites.push({x,z:zz+6,r:2.2});trees.cyl(.15,3.2,x,yy+1.6,zz+6,'#7f684c',7);trees.ball(1.8,x,yy+4,zz+6,'#496c3d',1.1,.9,1.1);}
     }
@@ -2062,6 +2116,277 @@ function buildDhakaStreetDetails(hard,metal,white,trees,signs){
   // Overhead utility wires, without gameplay actors.
   const pos=[];for(const col of [-1,1])for(let row=-5;row<12;row++){const x=DHAKA.cx+col*70-12,z=DHAKA.cz+180-row*52,y=dhakaHeight(x,z)+7.5;for(let k=0;k<4;k++)for(let s=0;s<8;s++){const a=s/8,b=(s+1)/8;pos.push(x+k*.17,y-Math.sin(a*Math.PI)*.9,z-a*52,x+k*.17,y-Math.sin(b*Math.PI)*.9,z-b*52);}}
   const geom=new THREE.BufferGeometry();geom.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));DHAKA.group.add(new THREE.LineSegments(geom,new THREE.LineBasicMaterial({color:'#35423b'})));
+}
+
+const ROAD_SURFACES = { grid:new Map(), walks:new Map(), strips:[], junctions:[], cell:48 };
+
+function carriagewayHalfWidth(road, i) {
+  return dhakaExitWidth(road,i)/2;
+}
+
+function roadSection(road,i) {
+  const last=road.N-1, point=j=>[road.xs[j],road.zs[j]];
+  const closed=i===0||i===last ? road.axis==='ring' : false;
+  const a=point(i===0?(closed?last-1:0):i-1), b=point(i), c=point(i===last?(closed?1:last):i+1);
+  const incoming=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  const outgoing=Math.hypot(c[0]-b[0],c[1]-b[1]);
+  const n0=incoming?[(a[1]-b[1])/incoming,(b[0]-a[0])/incoming]:[(b[1]-c[1])/outgoing,(c[0]-b[0])/outgoing];
+  const n1=outgoing?[(b[1]-c[1])/outgoing,(c[0]-b[0])/outgoing]:n0;
+  const divisor=Math.max(.95,1+n0[0]*n1[0]+n0[1]*n1[1]);
+  const x=(n0[0]+n1[0])/divisor,z=(n0[1]+n1[1])/divisor;
+  const w=carriagewayHalfWidth(road,i), y=road.ys[i];
+  return [{x:b[0]+x*w,z:b[1]+z*w,y,u:0,v:road.cum[i]}, {x:b[0]-x*w,z:b[1]-z*w,y,u:1,v:road.cum[i]}];
+}
+
+function roadBounds(poly) {
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  for (const p of poly) { minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z); }
+  return {minX,maxX,minZ,maxZ};
+}
+
+function roadCells(bounds,visit) {
+  const n=ROAD_SURFACES.cell;
+  for (let x=Math.floor(bounds.minX/n);x<=Math.floor(bounds.maxX/n);x++)
+    for (let z=Math.floor(bounds.minZ/n);z<=Math.floor(bounds.maxZ/n);z++) visit(`${x},${z}`);
+}
+
+function roadCandidates(bounds) {
+  const found=new Set();
+  roadCells(bounds,key=>{ for (const s of ROAD_SURFACES.grid.get(key)||[]) {
+    if (s.minX<=bounds.maxX && s.maxX>=bounds.minX && s.minZ<=bounds.maxZ && s.maxZ>=bounds.minZ) found.add(s);
+  } });
+  return found;
+}
+
+function indexRoadSurfaces() {
+  const {grid,strips}=ROAD_SURFACES;
+  grid.clear();strips.length=0;
+  for (const road of RD) {
+    let start=roadSection(road,0);
+    for (let i=0;i<road.N-1;i++) {
+      const end=roadSection(road,i+1), poly=[start[0],end[0],end[1],start[1]];
+      const s={i,road,poly,triangles:[[poly[0],poly[1],poly[3]],[poly[3],poly[1],poly[2]]],...roadBounds(poly)};
+      strips.push(s);
+      roadCells(s,key=>{ if (!grid.has(key)) grid.set(key,[]);grid.get(key).push(s); });
+      start=end;
+    }
+  }
+}
+
+function roadEdge(a,b,x,z) { return (b.z-a.z)*(x-a.x)-(b.x-a.x)*(z-a.z); }
+
+function roadTriangleY(tri,x,z) {
+  const [a,b,c]=tri, area=roadEdge(a,b,c.x,c.z);
+  if (area<=1e-7) return undefined;
+  const wa=roadEdge(b,c,x,z)/area, wb=roadEdge(c,a,x,z)/area, wc=1-wa-wb;
+  if (Math.min(wa,wb,wc)<-1e-5) return undefined;
+  return a.y*wa+b.y*wb+c.y*wc;
+}
+
+function drivingRoadAt(x,z) {
+  const n=ROAD_SURFACES.cell;
+  const candidates=ROAD_SURFACES.grid.get(`${Math.floor(x/n)},${Math.floor(z/n)}`);
+  if (!candidates) return null;
+  let best=null;
+  for (const s of candidates) {
+    if (x<s.minX || x>s.maxX || z<s.minZ || z>s.maxZ) continue;
+    for (const tri of s.deckTriangles || s.triangles) {
+      let y=roadTriangleY(tri,x,z);
+      if (y===undefined) continue;
+      const {road:r,i}=s;
+      if (r.narrow) {
+        const p=ruralSegmentDistance(x,z,{x:r.xs[i],z:r.zs[i]},{x:r.xs[i+1],z:r.zs[i+1]});
+        y+=mudH(r,r.cum[i]+(r.cum[i+1]-r.cum[i])*p.t,x,z,p.d);
+      }
+      if (!best || y>best.y) best={y,road:r,segment:i};
+    }
+  }
+  return best;
+}
+
+function splitRoadPolygon(poly,a,b) {
+  const inside=[],outside=[];
+  let previous=poly.at(-1), d0=roadEdge(a,b,previous.x,previous.z);
+  for (const p of poly) {
+    const d=roadEdge(a,b,p.x,p.z);
+    if ((d>1e-6)!==(d0>1e-6)) {
+      const t=d0/(d0-d), cut={};
+      for (const k of ['x','z','y','u','v']) cut[k]=previous[k]+(p[k]-previous[k])*t;
+      inside.push(cut);outside.push(cut);
+    }
+    (d>1e-6?inside:outside).push(p);
+    previous=p;d0=d;
+  }
+  return {inside,outside};
+}
+
+function subtractRoadPolygon(parts,clip) {
+  const result=[];
+  for (const part of parts) {
+    if (clip.some((a,i)=>part.every(p=>roadEdge(a,clip[(i+1)%clip.length],p.x,p.z)<=1e-6))) {
+      result.push(part);
+      continue;
+    }
+    let remaining=part;
+    for (let i=0;i<clip.length && remaining.length>=3;i++) {
+      const {inside,outside}=splitRoadPolygon(remaining,clip[i],clip[(i+1)%clip.length]);
+      if (outside.length>=3) result.push(outside);
+      remaining=inside;
+    }
+  }
+  return result;
+}
+
+function roadPolygonGeometry(polygons,uvAt) {
+  const pos=[],uv=[],idx=[],vertices=new Map();
+  for (const p of polygons) {
+    const ids=p.map(v=>{
+      const [u,t]=uvAt(v),key=[v.x,v.y,v.z,u,t].map(n=>Math.round(n*10000)).join(',');
+      if(!vertices.has(key)){vertices.set(key,pos.length/3);pos.push(v.x,v.y,v.z);uv.push(u,t);}
+      return vertices.get(key);
+    });
+    for (let i=1;i<p.length-1;i++) if (roadEdge(p[0],p[i],p[i+1].x,p[i+1].z)>1e-6) idx.push(ids[0],ids[i],ids[i+1]);
+  }
+  return {pos,uv,idx};
+}
+
+// Level roads where centerlines actually meet. Bridge/overpass crossings retain their separation.
+function gradeRoadNetwork() {
+  indexRoadSurfaces();
+  const profiles=new Map(RD.map(r=>[r,Float32Array.from(r.ys)]));
+  for (const r of RD) for (let i=0;i<r.N;i++) {
+    const [a,b]=roadSection(r,i);
+    if (r.wet[i]) continue;
+    const h=Math.max(heightAt(a.x,a.z),heightAt(b.x,b.z),heightAt(r.xs[i],r.zs[i]));
+    profiles.get(r)[i]=Math.max(r.ys[i],h+(r.narrow?.36:.19));
+  }
+  const rank=new Map(RD.map((r,i)=>[r,i]));
+  const meets=ROAD_SURFACES.junctions;meets.length=0;
+  const segments=ROAD_SURFACES.strips;
+  for (const s of segments) {
+    const {road:a,i}=s, ax=a.xs[i],az=a.zs[i],dx=a.xs[i+1]-ax,dz=a.zs[i+1]-az;
+    for (const o of roadCandidates(s)) {
+      const {road:b,i:j}=o;
+      if (rank.get(b)<=rank.get(a)) continue;
+      const bx=b.xs[j],bz=b.zs[j],ex=b.xs[j+1]-bx,ez=b.zs[j+1]-bz;
+      const det=dx*ez-dz*ex;
+      if (Math.abs(det)<1e-5) continue;
+      const t=((bx-ax)*ez-(bz-az)*ex)/det, u=((bx-ax)*dz-(bz-az)*dx)/det;
+      if (Math.min(t,u)<-.001 || Math.max(t,u)>1.001) continue;
+      const pa=profiles.get(a),pb=profiles.get(b),ya=pa[i]+(pa[i+1]-pa[i])*t,yb=pb[j]+(pb[j+1]-pb[j])*u;
+      if (Math.abs(ya-yb)>1 && (a.br[i]>.2||a.br[i+1]>.2||b.br[j]>.2||b.br[j+1]>.2)) continue;
+      const y=Math.max(ya,yb), sa=a.cum[i]+(a.cum[i+1]-a.cum[i])*t,sb=b.cum[j]+(b.cum[j+1]-b.cum[j])*u;
+      meets.push({a,b,sa,sb,x:ax+dx*t,z:az+dz*t});
+      for (const [r,at,segment] of [[a,sa,i],[b,sb,j]]) {
+        const out=profiles.get(r), width=Math.max(a.hw,b.hw)+3;
+        for (let k=Math.max(0,segment-10);k<=Math.min(r.N-1,segment+11);k++) {
+          if (r.br[k]>.2) continue;
+          out[k]=Math.max(out[k],y-Math.max(0,Math.abs(r.cum[k]-at)-width)*.05);
+        }
+      }
+    }
+  }
+  // The same end section is shared by the expressway, the Padma deck and its southern approach.
+  const ends=new Map();
+  for (const r of RD) for (const i of [0,r.N-1]) {
+    const key=`${r.xs[i].toFixed(3)},${r.zs[i].toFixed(3)}`;
+    if (!ends.has(key)) ends.set(key,[]);
+    ends.get(key).push([r,i]);
+  }
+  for (const group of ends.values()) {
+    if (group.length<2) continue;
+    const y=Math.max(...group.map(([r,i])=>profiles.get(r)[i]));
+    for (const [r,i] of group) profiles.get(r)[i]=y;
+  }
+  for (const [r,out] of profiles) {
+    const maxGrade=r.expressway?.055:.115;
+    for (let i=1;i<r.N;i++) out[i]=Math.max(out[i],out[i-1]-maxGrade*(r.cum[i]-r.cum[i-1]));
+    for (let i=r.N-2;i>=0;i--) out[i]=Math.max(out[i],out[i+1]-maxGrade*(r.cum[i+1]-r.cum[i]));
+    r.ys.set(out);
+  }
+}
+
+function buildPavedRoadNetwork() {
+  const batches=[[],[],[]];
+  const priority=r=>r.expressway?3:r.dhaka?1:r.narrow?0:2;
+  const order=new Map(RD.map((r,i)=>[r,i]));
+  for (const s of ROAD_SURFACES.strips) {
+    const r=s.road;
+    if (r.narrow) continue;
+    let parts=s.triangles;
+    for (const o of roadCandidates(s)) {
+      if (o.road===r || priority(o.road)<priority(r) || (priority(o.road)===priority(r)&&order.get(o.road)>order.get(r))) continue;
+      const y=s.poly.reduce((sum,p)=>sum+p.y,0)/4, otherY=o.poly.reduce((sum,p)=>sum+p.y,0)/4;
+      if (Math.abs(y-otherY)> .22) continue;
+      parts=subtractRoadPolygon(parts,o.poly);
+      if (!parts.length) break;
+    }
+    s.deckTriangles=[];
+    for(const p of parts)for(let j=1;j<p.length-1;j++)if(roadEdge(p[0],p[j],p[j+1].x,p[j+1].z)>1e-6)s.deckTriangles.push([p[0],p[j],p[j+1]]);
+    batches[r.dhaka?1:r.expressway?2:0].push(...parts);
+  }
+  ENV.roadMats=[];
+  for (let i=0;i<batches.length;i++) {
+    const items=batches[i];
+    if (!items.length) continue;
+    const part=roadPolygonGeometry(items,p=>i===1?[p.x*.36,p.z*.36]:[p.u,p.v/24]);
+    const map=i===1?dhakaAsphalt():roadTexture(i===2);
+    const material=new THREE.MeshLambertMaterial({map,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4});
+    const mesh=new THREE.Mesh(combine([part]),material);
+    mesh.receiveShadow=true;scene.add(mesh);ENV.roadMats.push(material);
+  }
+}
+
+function clipDhakaPaving(x,z,w,d,y) {
+  const poly=[[-1,-1],[-1,1],[1,1],[1,-1]].map(([u,v])=>({x:x+u*w/2,z:z+v*d/2,y,u,v}));
+  let parts=[poly];
+  for (const s of roadCandidates(roadBounds(poly))) {
+    parts=subtractRoadPolygon(parts,s.poly);
+    if (!parts.length) break;
+  }
+  return parts;
+}
+
+function pavingArea(poly) {
+  let area=0;
+  for (let i=1;i<poly.length-1;i++) area+=roadEdge(poly[0],poly[i],poly[i+1].x,poly[i+1].z)/2;
+  return area;
+}
+
+function indexDhakaWalks(polygons) {
+  const grid=ROAD_SURFACES.walks;
+  grid.clear();
+  for(const p of polygons)for(let j=1;j<p.length-1;j++){
+    const triangle=[p[0],p[j],p[j+1]];
+    if(pavingArea(triangle)<=1e-6)continue;
+    roadCells(roadBounds(triangle),key=>{
+      if(!grid.has(key))grid.set(key,[]);
+      grid.get(key).push(triangle);
+    });
+  }
+}
+
+function dhakaWalkHeight(x,z) {
+  if(!dhakaContains(x,z))return -Infinity;
+  const n=ROAD_SURFACES.cell;
+  let y=-Infinity;
+  for(const tri of ROAD_SURFACES.walks.get(`${Math.floor(x/n)},${Math.floor(z/n)}`)||[])y=Math.max(y,roadTriangleY(tri,x,z)??-Infinity);
+  return y;
+}
+
+function roadsideCrossingNear(road,x,z,radius) {
+  return ROAD_SURFACES.junctions.some(j=>{
+    const other=j.a===road?j.b:j.b===road?j.a:null;
+    return other&&Math.abs(x-j.x)<other.hw+radius&&Math.abs(z-j.z)<other.hw+radius;
+  });
+}
+
+function dhakaRoadPaint(batch,road,x,z,w,d,color) {
+  const corners=[[-1,-1],[-1,1],[1,1],[1,-1]].map(([sx,sz])=>{
+    const px=x+sx*w/2,pz=z+sz*d/2,surface=drivingRoadAt(px,pz);
+    return surface?.road===road?[px,surface.y+.018,pz]:null;
+  });
+  if(corners.every(Boolean))batch.quad(...corners,color);
 }
 
 // Place the entire fixture footprint outside every nearby carriageway.
@@ -2309,8 +2634,30 @@ function collectGameAudit(){
   for(const r of RD)for(let i=1;i<r.N;i++){segments++;const length=Math.hypot(r.xs[i]-r.xs[i-1],r.zs[i]-r.zs[i-1]),grade=Math.abs(r.ys[i]-r.ys[i-1])/Math.max(.001,length);if(!Number.isFinite(length+grade+r.tx[i]+r.tz[i]))invalid++;if(length<.01)zero++;maxGrade=Math.max(maxGrade,grade);if(grade>.2)steep.push({road:r.name,grade:+grade.toFixed(3),location:toLL(r.xs[i],r.zs[i]).map(v=>+v.toFixed(4))});}
   const boardOverlaps=TIPSOI_BOARDS.locations.filter(p=>billboardRoadOverlap(p)).length,cityOverlaps=DHAKA.adSites.filter(p=>billboardRoadOverlap(p,4.4,.35)).length;
   GAME_AUDIT.roads={roads:RD.length,segments,invalid,zeroLength:zero,maxGrade:+maxGrade.toFixed(3),steepSegments:steep.length,steepest:steep.sort((a,b)=>b.grade-a.grade).slice(0,3)};
+  if(['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&new URLSearchParams(location.search).has('roadAudit'))Object.assign(GAME_AUDIT.roads,auditRoadSurfaces());
   const snapshot={roads:GAME_AUDIT.roads,billboards:{...GAME_AUDIT.billboards,placed:TIPSOI_BOARDS.locations.length,roadOverlaps:boardOverlaps,cityBoards:DHAKA.adSites.length,cityRoadOverlaps:cityOverlaps},roadside:{stops:ROADSIDE.stops.length,signals:ROADSIDE.signals.length,roadOverlaps:ROADSIDE.sites.filter(p=>!roadsideFootprintClear(p.x,p.z,p.hx,p.hz,p.yaw,.55)).length},metro:{trains:DHAKA_METRO.trains.length,stations:DHAKA_METRO.stations.length,terminals:DHAKA_METRO.stations.filter(s=>s.terminal).length,piers:DHAKA.metro,entrances:DHAKA_METRO.entrances.length}};
   document.getElementById('gl').dataset.audit=JSON.stringify(snapshot);return snapshot;
+}
+
+function auditRoadSurfaces(){
+  let folded=0,missing=0,terrainIntrusions=0;
+  const samples=[];
+  for(const s of ROAD_SURFACES.strips){
+    if(s.triangles.some(t=>pavingArea(t)<=1e-6))folded++;
+    for(const t of [.2,.5,.8]){
+      const [a,b,c,d]=s.poly,lx=a.x+(b.x-a.x)*t,lz=a.z+(b.z-a.z)*t,rx=d.x+(c.x-d.x)*t,rz=d.z+(c.z-d.z)*t;
+      for(const width of [.08,.5,.92]){
+        const x=lx+(rx-lx)*width,z=lz+(rz-lz)*width,hit=drivingRoadAt(x,z);
+        if(!hit){missing++;if(samples.length<8)samples.push({road:s.road.name,segment:s.i,type:'missing',x,z});continue;}
+        if(hit.y<heightAt(x,z)-.04){terrainIntrusions++;if(samples.length<8)samples.push({road:s.road.name,segment:s.i,type:'terrain',x,z});}
+      }
+    }
+  }
+  const [mawa,bridge,bhanga]=RD.filter(r=>r.expressway);
+  let mawaGrade=0;
+  for(let i=1;i<mawa.N;i++)mawaGrade=Math.max(mawaGrade,Math.abs(mawa.ys[i]-mawa.ys[i-1])/(mawa.cum[i]-mawa.cum[i-1]));
+  return {folded,missing,terrainIntrusions,samples,atGradeContacts:ROAD_SURFACES.junctions.length,
+    mawa:{length:Math.round(mawa.len),width:mawa.w,grade:+mawaGrade.toFixed(4),bridgeJoin:+(bridge.ys[0]-mawa.ys.at(-1)).toFixed(4),southJoin:+(bhanga.ys[0]-bridge.ys.at(-1)).toFixed(4)}};
 }
 
 // Render buffers are dense. Simulation slots remain stable for traffic AI and collisions.
@@ -2954,7 +3301,7 @@ const ROADS = [
  ["","Feni–Noakhali–Lakshmipur Road",[[91.40,23.02],[91.25,22.92],[91.10,22.87],[90.84,22.94]]],
  ["","Chattogram–Rangamati Road",[[91.81,22.35],[91.82,22.45],[91.92,22.53],[92.05,22.60],[92.15,22.64]]],
  ["","Chattogram–Bandarban Road",[[91.98,22.29],[92.08,22.22],[92.22,22.19]]],
- ["","Baraiyarhat–Khagrachari Road",[[91.62,22.80],[91.70,23.00],[91.85,23.08],[91.98,23.12]]]
+ ["","Baraiyarhat–Khagrachari Road",[[91.57,22.77],[91.62,22.80],[91.70,23.00],[91.85,23.08],[91.98,23.12]]]
 ];
 
 const SUNDARBANS = [[89.05,21.62],[89.05,22.32],[89.30,22.38],[89.52,22.33],[89.80,22.20],[89.97,22.05],[89.97,21.72],[89.55,21.62]];
@@ -3117,20 +3464,21 @@ const RD = (() => {
     const onRaw = rj => RAW[rj].some((q, i) => { if (i === RAW[rj].length - 1) return false; const w = RAW[rj][i + 1], vx = w[0] - q[0], vz = w[1] - q[1], L2 = vx * vx + vz * vz || 1; let t = ((v[0] - q[0]) * vx + (v[1] - q[1]) * vz) / L2; t = Math.max(0, Math.min(1, t)); return Math.hypot(q[0] + vx * t - v[0], q[1] + vz * t - v[1]) < tol; });
     let b = { d: 1e18 }, main = -1; D.forEach((_, rj) => { if (rj === ri || !onRaw(rj)) return; const q = projOn(x, z, rj); if (q.d < b.d) { b = q; main = rj; } });
     if (b.d > SNAP) return;
-    const dx = b.x - x, dz = b.z - z; let acc = 0;
+    const dx = b.x - x, dz = b.z - z; let acc = 0, prevX=x, prevZ=z;
+    const reach=Math.max(blend,Math.hypot(dx,dz)*2.25);
     for (let s = 0; s < n; s++) {
-      const i = e === 0 ? s : n - 1 - s; if (s > 0) { const j = e === 0 ? i - 1 : i + 1; acc += Math.hypot(r.xs[i] - r.xs[j], r.zs[i] - r.zs[j]); }
-      if (acc > blend) break; const t = 1 - acc / blend, w = t * t * (3 - 2 * t);
+      const i = e === 0 ? s : n - 1 - s; acc += Math.hypot(r.xs[i]-prevX,r.zs[i]-prevZ); prevX=r.xs[i]; prevZ=r.zs[i];
+      if (acc > reach) break; const t = 1 - acc / reach, w = t * t * (3 - 2 * t);
       r.xs[i] += dx * w; r.zs[i] += dz * w;
     }
     JUNCTIONS.push({ x: b.x, z: b.z, side: ri, end: e, main });
   }));
   // 5. build road records
   return D.map(({ xs, zs }, ri) => {
-    const [id, name, , narrow] = ROADS_ALL[ri]; const w = narrow ? 5.6 : ROAD_W; const N = xs.length, cum = new Float32Array(N), tx = new Float32Array(N), tz = new Float32Array(N);
+    const [id, name, , narrow] = ROADS_ALL[ri]; const expressway = id === 'N8' && (name.includes('Mawa') || name.includes('Padma Bridge')); const w = narrow ? 5.6 : expressway ? 20 : ROAD_W; const N = xs.length, cum = new Float32Array(N), tx = new Float32Array(N), tz = new Float32Array(N);
     for (let i = 1; i < N; i++) cum[i] = cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
     for (let i = 0; i < N; i++) { const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1); const dx = xs[b] - xs[a], dz = zs[b] - zs[a], L = Math.hypot(dx, dz) || 1; tx[i] = dx / L; tz[i] = dz / L; }
-    return { id, name, narrow: !!narrow, w, hw: w / 2, shw: w / 2 + (narrow ? 1.3 : 2.2), xs: Float32Array.from(xs), zs: Float32Array.from(zs), cum, tx, tz, ys: new Float32Array(N), br: new Float32Array(N), N, len: cum[N - 1], next: [null, null] };
+    return { id, name, expressway, narrow: !!narrow, w, hw: w / 2, shw: w / 2 + (narrow ? 1.3 : 2.2), xs: Float32Array.from(xs), zs: Float32Array.from(zs), cum, tx, tz, ys: new Float32Array(N), br: new Float32Array(N), N, len: cum[N - 1], next: [null, null] };
   });
 })();
 
@@ -3151,7 +3499,7 @@ function heightAt(x, z) {
   fx = Math.min(GX - 1e-3, Math.max(0, fx)); fz = Math.min(GZ - 1e-3, Math.max(0, fz));
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, R = GX + 1;
   const a = HGT[j * R + i], b = HGT[j * R + i + 1], c = HGT[(j + 1) * R + i], d = HGT[(j + 1) * R + i + 1];
-  return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+  return u + v <= 1 ? a + (b-a)*u + (c-a)*v : d + (c-d)*(1-u) + (b-d)*(1-v);
 }
 function zoneAt(x, z) {
   const [fx, fz] = gridIdx(x, z); const i = Math.max(0, Math.min(GX, Math.round(fx))), j = Math.max(0, Math.min(GZ, Math.round(fz)));
@@ -3431,13 +3779,13 @@ function buildLake() {
   const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2); g.translate(0, 0.14, 0);
   scene.add(new THREE.Mesh(g, new THREE.MeshPhongMaterial({ color: '#3a7690', shininess: 40, specular: '#4d7381', polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })));
 }
-function roadTexture() {
+function roadTexture(expressway = false) {
   const c = document.createElement('canvas'); c.width = 64; c.height = 256; const x = c.getContext('2d');
   x.fillStyle = '#4a4a47'; x.fillRect(0, 0, 64, 256);
   for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${hash2(i, 1) > .5 ? 255 : 0},${hash2(i, 1) > .5 ? 255 : 0},${hash2(i, 1) > .5 ? 255 : 0},${.05 + .06 * hash2(i, 2)})`; x.fillRect(hash2(i, 3) * 64, hash2(i, 4) * 256, 1.5, 1.5); }
   x.fillStyle = '#7d7462'; x.fillRect(0, 0, 3, 256); x.fillRect(61, 0, 3, 256);   // dusty shoulders
   x.fillStyle = '#e9e6dc'; x.fillRect(4, 0, 2, 256); x.fillRect(58, 0, 2, 256);   // edge lines
-  x.fillStyle = '#f2c94c'; for (let y = 0; y < 256; y += 64) x.fillRect(31, y, 2.5, 34); // centre dashes
+  x.fillStyle = '#f2c94c'; if (expressway) { x.fillRect(30,0,1,256); x.fillRect(33,0,1,256); x.fillStyle='#e9e6dc'; for(let y=0;y<256;y+=64){x.fillRect(17,y,.8,34);x.fillRect(46,y,.8,34);} } else for (let y = 0; y < 256; y += 64) x.fillRect(31, y, 2.5, 34); // centre dashes
   const t = new THREE.CanvasTexture(c); t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
 }
 function mudTexture() {
@@ -3464,10 +3812,7 @@ function mudTexture() {
   const t = new THREE.CanvasTexture(c); t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
 }
 function buildRoads() {
-  // side roads stop at the main road's edge so their markings never lie on top of it
-  const wide = []; RD.forEach((r, ri) => { if (r.narrow || r.dhaka) return; const [a, b] = roadTrim(ri), S = sliceRoad(r, a, b); wide.push(ribbon(S.xs, S.zs, () => r.w, i => S.ys[i], true, S.cum)); });
-  const m = new THREE.MeshLambertMaterial({ map: roadTexture(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
-  const mesh = new THREE.Mesh(combine(wide), m); mesh.receiveShadow = true; scene.add(mesh); ENV.roadMats = [m];
+  buildPavedRoadNetwork();
   const narrow = []; RD.forEach((r, ri) => { if (!r.narrow) return; const [a, b] = roadTrim(ri); narrow.push(mudRibbon(r, a, b)); });
   if (narrow.length) { const mm = new THREE.MeshLambertMaterial({ map: mudTexture(), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }); const nm = new THREE.Mesh(combine(narrow), mm); nm.receiveShadow = true; scene.add(nm); ENV.roadMats.push(mm); }
 }
@@ -6504,7 +6849,7 @@ function buildRoadHeights() {
   });
   prepareDhakaHeights();
   mergeRoadHeights();
-  planRoundabouts(); pruneDhakaRoundabouts(); flattenRoundabouts(); planEnds();
+  planRoundabouts(); pruneDhakaRoundabouts(); gradeRoadNetwork(); flattenRoundabouts(); planEnds(); indexRoadSurfaces();
   RD.forEach(r => {
     r.run = new Float32Array(r.N); r.jS = [];
     for (let i = 0; i < r.N; i++) {
@@ -6518,15 +6863,17 @@ function buildRoadHeights() {
 }
 // height of the ground surface anywhere, including road, shoulders, embankment slopes, bazaar walkways and station aprons
 function surfaceY(x, z, n) {
-  if (!n) n = nearestRoad(x, z, 1);
-  const access = accessRoadAt(x, z) || dhakaExitAt(x, z); return Math.max(surfaceY0(x, z, n), apronY(x, z), access ? access.y : -Infinity);
+  const circle=raAt(x,z); if(circle) return circle.y;
+  const paved=drivingRoadAt(x,z); if(paved) return paved.y;
+  const access=accessRoadAt(x,z);
+  return Math.max(surfaceY0(x,z,n || nearestRoad(x,z,1)),apronY(x,z),dhakaWalkHeight(x,z),access ? access.y : -Infinity);
 }
 function surfaceY0(x, z, n) {
   const g = Math.max(heightAt(x, z), -.2);
   const ra = raAt(x, z); if (ra) return ra.y;
   if (n.ri < 0 || n.d > 45) return g;
   const r = RD[n.ri];
-  if (n.d < r.hw + .4) return r.narrow ? n.y + mudH(r, sAlongOf(n), x, z, n.d) : n.y;
+  if (r.dhaka) return g;
   if (r.wet[n.s] && r.wet[Math.min(r.N - 1, n.s + 1)]) return g;
   if (r.sites && r.sites.length) {
     const s = sAlongOf(n), o = siteOnRoad(r, s, 2);
@@ -6540,7 +6887,7 @@ function surfaceY0(x, z, n) {
 // height of a road's shoulder and earth slope at distance n.d from it (g = the ground there)
 // (the same shape buildEmbankments draws, interpolated between the two road points, so what you see is what you drive on)
 function embankY(r, n, g) {
-  const prof = i => r.wet[i] ? [r.hw - .05, r.ys[i] - .03, r.hw - .05, r.ys[i] - .03] : r.run[i] < .1 ? [r.shw, r.ys[i] - .1, r.shw + .1, r.ys[i] - .14] : [r.shw, r.ys[i] - .1, r.shw + r.run[i], null];
+  const prof = i => { const hw=carriagewayHalfWidth(r,i), shw=r.shw+hw-r.hw; return r.wet[i] ? [hw-.05,r.ys[i]-.03,hw-.05,r.ys[i]-.03] : r.run[i]<.1 ? [shw,r.ys[i]-.1,shw+.1,r.ys[i]-.14] : [shw,r.ys[i]-.1,shw+r.run[i],null]; };
   const A = prof(n.s), B = prof(Math.min(r.N - 1, n.s + 1)), t = n.t, L = (u, v) => u + (v - u) * t;
   const sh = L(A[0], B[0]), shY = L(A[1], B[1]), toe = L(A[2], B[2]), toeY = L(A[3] ?? g, B[3] ?? g);
   if (n.d <= sh) return Math.max(g, shY);
@@ -6554,7 +6901,7 @@ function otherEmbankments(x, z, ri0, g) {
   for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
     const b = BUCKETS.get(bkey(i, j)); if (!b) continue;
     for (let q = 0; q < b.length; q += 2) {
-      const ri = b[q]; if (ri === ri0) continue; const o = RD[ri], si = b[q + 1];
+      const ri = b[q]; if (ri === ri0 || RD[ri].dhaka) continue; const o = RD[ri], si = b[q + 1];
       const ax = o.xs[si], az = o.zs[si], vx = o.xs[si + 1] - ax, vz = o.zs[si + 1] - az, L2 = vx * vx + vz * vz || 1;
       let t = ((x - ax) * vx + (z - az) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
       const d = Math.hypot(x - ax - vx * t, z - az - vz * t), e = _oe.get(ri);
@@ -6569,16 +6916,18 @@ function buildEmbankments() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const C_EDGE = rgb('#9a8866'), C_SH = rgb('#8d7d5a'), C_TOE = rgb('#5e8a3b'), C_TOP = rgb('#7d9a4a');
   RD.forEach((r, ri) => {
+    if (r.dhaka) return;
     const N = r.N, pos = new Float32Array(N * 18), col = new Float32Array(N * 18), idx = [];
     for (let i = 0; i < N; i++) {
       const nx = r.tz[i], nz = -r.tx[i], top = r.ys[i], x = r.xs[i], z = r.zs[i];
       const jit = .9 + .2 * hash2(ri, i);
       const sideCols = sd => {
-        let shOff = r.shw, toeOff = r.shw + r.run[i], shY = top - .1, toeY;
-        if (r.wet[i]) { shOff = toeOff = r.hw - .05; shY = top - .03; toeY = shY; }
-        else if (r.run[i] < .1) { toeOff = r.shw + .1; toeY = top - .14; }
+        const hw = carriagewayHalfWidth(r,i), shw = r.shw + hw - r.hw;
+        let shOff = shw, toeOff = shw + r.run[i], shY = top - .1, toeY;
+        if (r.wet[i]) { shOff = toeOff = hw - .05; shY = top - .03; toeY = shY; }
+        else if (r.run[i] < .1) { toeOff = shw + .1; toeY = top - .14; }
         else toeY = Math.max(heightAt(x + nx * sd * toeOff, z + nz * sd * toeOff), -.2) - .06;
-        return [[toeOff, toeY, C_TOE], [shOff, shY, r.run[i] > .4 || r.narrow ? C_TOP : C_SH], [r.hw - .05, top - .03, r.narrow ? C_TOP : C_EDGE]];
+        return [[toeOff, toeY, C_TOE], [shOff, shY, r.run[i] > .4 || r.narrow ? C_TOP : C_SH], [hw - .05, top - .03, r.narrow ? C_TOP : C_EDGE]];
       };
       const order = [...sideCols(1), ...sideCols(-1).reverse()];   // toeL, shL, edgeL, edgeR, shR, toeR
       order.forEach(([off, y, c], k) => {
@@ -6656,9 +7005,10 @@ function archTree(r, s, ta, sd, rnd, rnd2, wide) {
   const i2 = Math.min(r.N - 1, s + 1), px = r.xs[s] + (r.xs[i2] - r.xs[s]) * ta, pz = r.zs[s] + (r.zs[i2] - r.zs[s]) * ta, py = r.ys[s] + (r.ys[i2] - r.ys[s]) * ta;
   const nx = r.tz[s] * sd, nz = -r.tx[s] * sd, tx = r.tx[s], tz = r.tz[s], run = r.run[s];
   const at = (o, y, a = 0) => [px + nx * o + tx * a, y, pz + nz * o + tz * a];
-  const ob = r.shw + (run > 1 ? run * .3 : .4) + rnd * 1.4, B0 = at(ob, 0); B0[1] = surfaceY(B0[0], B0[2]);
+  const verge = carriagewayHalfWidth(r,s) - r.hw, buffer = r.expressway ? 4.5 : 0;
+  const ob = r.shw + verge + buffer + (run > 1 ? run * .3 : .4) + rnd * 1.4, B0 = at(ob, 0); B0[1] = surfaceY(B0[0], B0[2]);
   const k = wide ? 1 : .68;                                    // village lanes get smaller trees
-  const oc = (wide ? r.hw * .45 : r.hw * .1) + rnd2 * 1.2, yc = py + (wide ? 10.5 : 7) + rnd2 * 1.4;
+  const oc = (r.expressway ? r.hw+verge+4 : wide ? r.hw * .45 : r.hw * .1) + rnd2 * 1.2, yc = py + (wide ? 10.5 : 7) + rnd2 * 1.4;
   const ot = ob - (ob - oc) * .42, yt = py + (wide ? 6.4 : 4.4) + rnd * 1.2;   // where the trunk divides
   const tcol = rnd < .5 ? '#5d4c3d' : '#6b5a48';
   const T = at(ot, yt);
@@ -6770,7 +7120,7 @@ function populateWorld(cx, cz, force) {
           const ta = (k % 2) * .5 + hash3(ri, s, 41 + k) * .4, h2 = hash3(ri, s * 2 + k, 51 + sd), h3 = hash3(ri, s * 2 + k, 61 + sd);
           const px = r.xs[s] + (r.xs[i2] - r.xs[s]) * ta, pz = r.zs[s] + (r.zs[i2] - r.zs[s]) * ta;
           const village = sp === 'banana' || sp === 'bamboo' || sp === 'mango' || sp === 'jack';
-          const SH = r.shw; let off = k === 2 ? SH + run + 7 + h2 * 14 : village ? SH + run + 2 + h2 * 9 : (run > 1.4 && h2 < .55) ? SH + run * (.4 + .45 * h3) : SH + run + .8 + h3 * 3.5;
+          const SH = r.shw + carriagewayHalfWidth(r,s) - r.hw + (r.expressway ? 3 : 0); let off = k === 2 ? SH + run + 7 + h2 * 14 : village ? SH + run + 2 + h2 * 9 : (run > 1.4 && h2 < .55) ? SH + run * (.4 + .45 * h3) : SH + run + .8 + h3 * 3.5;
           if (sp === 'rain' || sp === 'krishnachura') off += 1.5;
           const x = px + r.tz[s] * sd * off, z = pz - r.tx[s] * sd * off;
           const m = maskAt(x, z); if (m < 140 || m > 200) continue;
@@ -6784,16 +7134,16 @@ function populateWorld(cx, cz, force) {
       if ((nearBridge || (run > 2.2 && hash2(ri * 7 + bolBlock, 9) < (r.narrow ? .6 : .35))) && cityZ < .5 && !siteOnRoad(r, sA, 15))
         for (const sd of [1, -1]) for (let k = 0; k < 2; k++) {
           const ta = k * .5, bx = r.xs[s] + (r.xs[i2] - r.xs[s]) * ta + r.tz[s] * sd * (r.hw + .45), bz = r.zs[s] + (r.zs[i2] - r.zs[s]) * ta - r.tx[s] * sd * (r.hw + .45);
-          if (dhakaContains(bx,bz,8) || accessRoadAt(bx, bz, 1)) continue;
+          if (dhakaContains(bx,bz,8) || roadsideRoadAt(bx,bz,.1) || accessRoadAt(bx, bz, 1)) continue;
           putInst(bolIM, 'nbol', MAX_BOL, bx, r.ys[s] + (r.ys[i2] - r.ys[s]) * ta - .1, bz, 0, 1); obSmall(bx, bz, .13, 'bollard');
         }
       // concrete electricity poles every third sample on one side, with three wires to the next pole
       if (s % 3 === 0 && s + 3 < r.N && cityZ < .85 && !r.narrow) {
         const sd = hash2(ri, 77) < .5 ? 1 : -1, o = siteOnRoad(r, sA, 6); if (o && o.kind !== 'bazaar' && o.side === sd) continue;
         if (r.br[s + 3] > .05 || r.wet[s + 3]) continue;
-        const off = r.hw + 1.5, ax = r.xs[s] + r.tz[s] * sd * off, az = r.zs[s] - r.tx[s] * sd * off, ay = r.ys[s] - .1;
+        const off = Math.max(carriagewayHalfWidth(r,s),carriagewayHalfWidth(r,s+3)) + 1.5, ax = r.xs[s] + r.tz[s] * sd * off, az = r.zs[s] - r.tx[s] * sd * off, ay = r.ys[s] - .1;
         const bx_ = r.xs[s + 3] + r.tz[s + 3] * sd * off, bz_ = r.zs[s + 3] - r.tx[s + 3] * sd * off, by = r.ys[s + 3] - .1;
-        if (dhakaContains(ax,az,8) || accessRoadAt(ax, az, 1) || accessRoadAt(bx_, bz_, 1)) continue;
+        if (dhakaContains(ax,az,8) || roadsideRoadAt(ax,az,.4) || roadsideRoadAt(bx_,bz_,.4) || accessRoadAt(ax, az, 1) || accessRoadAt(bx_, bz_, 1)) continue;
         putInst(poleIM, 'npole', MAX_POLE, ax, ay, az, Math.atan2(r.tx[s], r.tz[s]), 1); obSmall(ax, az, .17, 'pole');
         for (const [lat, hy] of [[-.7, 8.55], [.7, 8.55], [0, 9.1]]) {
           if (V.nwire >= MAX_WIRE) break;
@@ -8042,7 +8392,8 @@ function buildAprons() {
     const fm = new THREE.Mesh(fg, new THREE.MeshLambertMaterial(Object.assign(look, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }))); fm.receiveShadow = true; scene.add(fm);
     if (key === 'road' && ENV.roadMats) ENV.roadMats.push(fm.material);
   }
-  const tm = new THREE.Mesh(top.geometry(), new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: THREE.DoubleSide }));   // under the roads, over the fields tm.receiveShadow = true; scene.add(tm);
+  const tm = new THREE.Mesh(top.geometry(), new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: THREE.DoubleSide }));   // under the roads, over the fields
+  tm.receiveShadow = true; scene.add(tm);
 }
 
 // ---------- road ribbons: side roads stop at the main road's edge; mud lanes get real ruts and bumps ----------
@@ -9494,8 +9845,8 @@ function toast(msg, warn) { const t = document.getElementById('toast'); t.classL
 
 function physics(dt) {
   const V = VEHICLES[vehKey];
-  const nr = nearestRoad(st.x, st.z, 1); const ra0 = raAt(st.x, st.z); const access = accessRoadAt(st.x, st.z) || dhakaExitAt(st.x, st.z); const onRoad = nr.d < nr.hw + 1.5 || !!ra0 || !!access;
-  const mud = !access && !ra0 && onRoad && nr.ri >= 0 && RD[nr.ri].narrow;
+  const ra0 = raAt(st.x, st.z); const access = accessRoadAt(st.x, st.z); const drive = drivingRoadAt(st.x,st.z); const onRoad = !!(drive || ra0 || access);
+  const mud = !access && !ra0 && !!drive?.road.narrow;
   const fx = Math.sin(st.h), fz = Math.cos(st.h), rx = -fz, rz = fx; // r = right
   let s = st.vx * fx + st.vz * fz, l = st.vx * rx + st.vz * rz;
   const DF = damageFactors(dt), vmax = V.vmax * (onRoad ? (mud ? .7 : 1) : .5) * DF.vmax;
@@ -9536,17 +9887,14 @@ function physics(dt) {
   const nx = st.x + st.vx * dt, nz = st.z + st.vz * dt;
   const look = Math.sign(s2) * (V.len / 2 + .3);
   const m = maskAt(nx + nfx * look, nz + nfz * look);
-  const nrN = nearestRoad(nx, nz, 1);
-  const onBridge = nrN.d < nrN.hw + .5 && RD[nrN.ri].br[nrN.s] > .5;
-  if (m < 120 && !onBridge && !(nrN.d < nrN.hw + 1)) {
+  if (m < 120 && !drivingRoadAt(nx,nz) && !raAt(nx,nz)) {
     st.vx *= -.25; st.vz *= -.25;
     toast(m < 20 ? 'International border — turn back' : m < 60 ? 'Bay of Bengal ahead' : 'River ahead — find a bridge', true);
   } else { st.x = nx; st.z = nz; }
   // traffic collisions, roundabout islands
   if (OPTS.collide) { collideTraffic(V); collideIslands(); collideStatics(); }
   // vertical
-  const nr2 = nearestRoad(st.x, st.z, 1);
-  const gy = surfaceY(st.x, st.z, nr2);
+  const gy = surfaceY(st.x, st.z);
   st.y += (gy - st.y) * Math.min(1, dt * 14);
   // pitch / roll from ground
   const hF = groundY(st.x + nfx * 1.6, st.z + nfz * 1.6), hB = groundY(st.x - nfx * 1.6, st.z - nfz * 1.6);
@@ -9554,7 +9902,7 @@ function physics(dt) {
   st.pitch += (-Math.atan2(hF - hB, 3.2) - st.pitch) * Math.min(1, dt * 10);
   st.roll += (Math.atan2(hL - hR, 1.8) - st.roll) * Math.min(1, dt * 10);   // rotateZ(+) lifts the left side, so the lower side drops
   st.odo += Math.abs(s2) * dt;
-  st.speed = s2; st.onRoad = onRoad; st.mud = mud; st.road = onRoad && nr.d < nr.hw + 1.5 ? RD[nr.ri] : access ? access.road : null; st.ra = ra0;
+  st.speed = s2; st.onRoad = onRoad; st.mud = mud; st.road = drive?.road || access?.road || null; st.ra = ra0;
   // wheels
   carParts.wheels.forEach(w => w.rotation.x += s2 * dt / V.wheelR);
   carParts.front.forEach(p => p.rotation.y = st.steer);

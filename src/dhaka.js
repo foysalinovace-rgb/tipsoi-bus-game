@@ -3,6 +3,7 @@
 // Scenery is rebuilt for this game's Three r128 world; no vehicles are imported.
 const DHAKA_LAYOUT=__DHAKA_LAYOUT__;
 const DHAKA={cx:0,cz:0,x0:-265,x1:335,z0:-485,z1:535,cols:[-3,-2,-1,0,1,2,3,4],rows:[],roads:[],group:null,buildings:0,entrances:[],metro:0,originalRoads:0,adSites:[],gates:[],exitGrid:new Map(),treeSites:[]};
+const DHAKA_LANDMARKS={'0,-1':'বাংলাদেশ জাতীয় জাদুঘর','-1,-1':'কেন্দ্রীয় শহীদ মিনার','-1,1':'কার্জন হল','3,-1':'জাতীয় সংসদ ভবন','-3,-1':'শাপলা চত্বর'};
 const ROAD_ENTRANCES={grid:new Map()};
 function dhakaContains(x,z,margin=0){return x-DHAKA.cx>DHAKA.x0-margin&&x-DHAKA.cx<DHAKA.x1+margin&&z-DHAKA.cz>DHAKA.z0-margin&&z-DHAKA.cz<DHAKA.z1+margin;}
 function dhakaHeight(x,z){return Math.max(0,heightAt(x,z))+.34;}
@@ -17,7 +18,11 @@ function installDhakaRoads(){
   };
   for(const c of DHAKA.cols)add(c===0?'Dhaka Metro Avenue · মেট্রোরেল এভিনিউ':`Dhaka Avenue ${c+4}` ,[[c*70,-465],[c*70,515]],c===0?22.4:14,'avenue',c);
   for(const row of DHAKA.rows)add(dhakaDistrict(0,row)[0]+' সড়ক',[[-245,180-row*52],[315,180-row*52]],14,'street',row);
-  add('Dhaka City Ring · ঢাকা নগর সরণি',[[-245,-465],[315,-465],[315,515],[-245,515],[-245,-465]],24,'ring',0);
+  const ring=[];
+  for(const [x,z,from] of [[-225,-445,Math.PI],[295,-445,1.5*Math.PI],[295,495,0],[-225,495,.5*Math.PI]])
+    for(let i=0;i<=8;i++){const a=from+Math.PI*i/16;ring.push([x+20*Math.cos(a),z+20*Math.sin(a)]);}
+  ring.push(ring[0]);
+  add('Dhaka City Ring · ঢাকা নগর সরণি',ring,24,'ring',0);
   // Gateways join the retained national roads at their actual projected position.
   for(const [x,z] of [[0,-465],[0,515],[-245,24],[315,336]]){
     let best=null;for(let ri=0;ri<DHAKA.originalRoads;ri++){const r=RD[ri];if(r.narrow)continue;for(let i=1;i<r.N;i++){const a={x:r.xs[i-1]-DHAKA.cx,z:r.zs[i-1]-DHAKA.cz},b={x:r.xs[i]-DHAKA.cx,z:r.zs[i]-DHAKA.cz},p=ruralSegmentDistance(x,z,a,b);if(!best||p.d<best.d)best={d:p.d,x:a.x+(b.x-a.x)*p.t,z:a.z+(b.z-a.z)*p.t};}}
@@ -38,14 +43,13 @@ function roadEntranceClearance(x,z,padding=0){const items=ROAD_ENTRANCES.grid.ge
 function dhakaTreeAllowed(x,z,crown=2){if(roadEntranceClearance(x,z,crown))return false;const n=nearestRoad(x,z,1);return n.d>n.hw+crown+2&&!dhakaExitAt(x,z,crown+2);}
 function dhakaExitWidth(r,i){let width=r.w;if(r.wet&&r.wet[i]||r.br&&r.br[i]>.05)return width;for(const g of DHAKA.gates)if(RD[g.ri]===r){const t=Math.max(0,Math.min(1,(160-Math.abs(r.cum[i]-g.s))/110));width=Math.max(width,r.w+(28-r.w)*t*t*(3-2*t));}return width;}
 function dhakaExitAt(x,z,padding=0){const items=DHAKA.exitGrid.get(Math.floor(x/64)+','+Math.floor(z/64))||[];let best=null;for(const s of items){const p=ruralSegmentDistance(x,z,s.a,s.b),hw=s.aw+(s.bw-s.aw)*p.t;if(p.d<hw+padding&&(!best||p.d<best.d))best={d:p.d,y:s.a.y+(s.b.y-s.a.y)*p.t,road:s.road};}return best;}
-function buildDhakaExitLanes(hard,white){
-  const strips=[];DHAKA.exitGrid.clear();let count=0;
+function buildDhakaExitLanes(){
+  DHAKA.exitGrid.clear();let count=0;
   for(const ri of new Set(DHAKA.gates.map(g=>g.ri))){const r=RD[ri];for(let i=1;i<r.N;i++){const aw=dhakaExitWidth(r,i-1),bw=dhakaExitWidth(r,i);if(aw<=r.w+.01&&bw<=r.w+.01)continue;
-    const a={x:r.xs[i-1],z:r.zs[i-1],y:r.ys[i-1]+.055},b={x:r.xs[i],z:r.zs[i],y:r.ys[i]+.055},L=Math.hypot(b.x-a.x,b.z-a.z),s={a,b,aw:aw/2,bw:bw/2,hw:Math.max(aw,bw)/2,road:r};roadClearanceIndex(DHAKA.exitGrid,s);const part=ribbon([a.x,b.x],[a.z,b.z],k=>k?bw:aw,k=>k?b.y:a.y,true,[r.cum[i-1],r.cum[i]]);for(let k=0;k<part.uv.length;k+=2){part.uv[k]*=Math.max(aw,bw)/7;part.uv[k+1]*=3;}strips.push(part);count++;
-    const x=(a.x+b.x)/2,z=(a.z+b.z)/2,y=(a.y+b.y)/2,yaw=Math.atan2(b.x-a.x,b.z-a.z),tx=(b.x-a.x)/L,tz=(b.z-a.z)/L;hard.box(.17,.018,L,x,y+.025,z,'#e2ba38',0,yaw);if((aw+bw)/2>21&&i%2===0)for(const side of [-1,1])white.box(.14,.018,Math.min(4,L),x+tz*side*6.8,y+.025,z-tx*side*6.8,'#ecece1',0,yaw);
-    for(const side of [-1,1]){const edge=(p,w)=>[p.x+tz*side*w/2,p.y-.015,p.z-tx*side*w/2],ea=edge(a,aw),eb=edge(b,bw);if(dhakaContains(ea[0],ea[2])&&dhakaContains(eb[0],eb[2]))continue;const toe=e=>{const d=2+Math.max(0,e[1]-heightAt(e[0],e[2]))*2,xx=e[0]+tz*side*d,zz=e[2]-tx*side*d;return [xx,Math.max(-.2,heightAt(xx,zz))+.025,zz];},ta=toe(ea),tb=toe(eb);if(side>0)hard.quad(ea,eb,tb,ta,'#a99c78');else hard.quad(eb,ea,ta,tb,'#a99c78');}
+    const a={x:r.xs[i-1],z:r.zs[i-1],y:r.ys[i-1]},b={x:r.xs[i],z:r.zs[i],y:r.ys[i]};
+    const s={a,b,aw:aw/2,bw:bw/2,hw:Math.max(aw,bw)/2,road:r};roadClearanceIndex(DHAKA.exitGrid,s);count++;
   }}
-  if(strips.length){const mesh=new THREE.Mesh(combine(strips),new THREE.MeshLambertMaterial({map:dhakaAsphalt(),polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-6}));mesh.receiveShadow=true;DHAKA.group.add(mesh);ENV.roadMats.push(mesh.material);}document.getElementById('gl').dataset.dhakaExitGates=DHAKA.gates.length;document.getElementById('gl').dataset.dhakaExitSegments=count;
+  document.getElementById('gl').dataset.dhakaExitGates=DHAKA.gates.length;document.getElementById('gl').dataset.dhakaExitSegments=count;
 }
 function buildDhakaBillboards(materials){
   DHAKA.adSites=DHAKA.adSites.filter(p=>!billboardRoadOverlap(p,4.4,.35));
@@ -69,28 +73,37 @@ function dhakaBrickMaterial(){const t=sceneryTexture((g,s)=>{g.fillStyle='#b7604
 vec3 bs=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));vUv=uv*vec2(abs(normal.x)>.5?bs.z:bs.x,bs.y)/3.3;
 #endif`);};m.customProgramCacheKey=()=> 'dhaka-brick-v1';return m;}
 function buildDhakaCity(){
-  const group=new THREE.Group();DHAKA.group=group;scene.add(group);const hard=new GB(),dark=new GB(),yellow=new GB(),white=new GB(),metal=new GB(),trees=new GB();const lanes=[],walks=[],buildingData=[],shopData=[],signs=[],curbs=[];
+  const group=new THREE.Group();DHAKA.group=group;scene.add(group);const hard=new GB(),dark=new GB(),yellow=new GB(),white=new GB(),metal=new GB(),trees=new GB();const walks=[],buildingData=[],shopData=[],signs=[],curbs=[];
   const Y=new THREE.Vector3(0,1,0),m=new THREE.Matrix4(),q=new THREE.Quaternion(),v=new THREE.Vector3(),scale=new THREE.Vector3();
   const plane=(list,x,z,w,d,y)=>list.push({x,z,w,d,y});
-  buildDhakaExitLanes(hard,white);
+  buildDhakaExitLanes();
   planMetroEntrances();
   const streetCross=(r,x,z,extra=0)=>DHAKA.roads.some(o=>o!==r&&((r.axis==='avenue'&&o.axis==='street'&&Math.abs(z-o.zs[0])<o.hw+extra)||(r.axis==='street'&&o.axis==='avenue'&&Math.abs(x-o.xs[0])<o.hw+extra)));
   // Road surfaces share the engine's height field, traction and map routing.
-  for(const r of DHAKA.roads){const strip=ribbon(r.xs,r.zs,()=>r.w,i=>r.ys[i]+.025,true,r.cum);for(let i=0;i<strip.uv.length;i+=2){strip.uv[i]*=r.w/7;strip.uv[i+1]*=3;}lanes.push(strip);if(r.axis!=='avenue'&&r.axis!=='street')continue;
-    for(let s=0;s<r.N-1;s++){const x=(r.xs[s]+r.xs[s+1])/2,z=(r.zs[s]+r.zs[s+1])/2,y=(r.ys[s]+r.ys[s+1])/2,along=r.cum[s],L=r.cum[s+1]-along,tx=r.tx[s],tz=r.tz[s],yaw=Math.atan2(tx,tz);if(streetCross(r,x,z,4))continue;
-      for(const side of [-1,1]){const wx=x+tz*side*(r.hw+2),wz=z-tx*side*(r.hw+2);if(dhakaExitAt(wx,wz,L/2+2))continue;walks.push({x:wx,z:wz,w:4,d:L+.1,y:y+.13,yaw,side});
-        for(let k=0;k<L;k+=1.8){const px=r.xs[s]+tx*k+tz*side*(r.hw+.16),pz=r.zs[s]+tz*k-tx*side*(r.hw+.16);curbs.push({x:px,z:pz,y:y+.12,len:Math.min(1.8,L-k),yaw,yellow:Math.floor((along+k)/1.8)%2});}
+  for(const r of DHAKA.roads){if(r.axis!=='avenue'&&r.axis!=='street')continue;
+    for(let s=0;s<r.N-1;s++){const x=(r.xs[s]+r.xs[s+1])/2,z=(r.zs[s]+r.zs[s+1])/2,y=(r.ys[s]+r.ys[s+1])/2,along=r.cum[s],L=r.cum[s+1]-along,tx=r.tx[s],tz=r.tz[s],yaw=Math.atan2(tx,tz);
+      for(const side of [-1,1]){const wx=x+tz*side*(r.hw+2.035),wz=z-tx*side*(r.hw+2.035);walks.push({x:wx,z:wz,w:4,d:L,y:y+.13,yaw,side,grade:(r.ys[s+1]-r.ys[s])/L});
+        for(let k=0;k<L;k+=1.8){const len=Math.min(1.8,L-k),at=k+len/2,px=r.xs[s]+tx*at+tz*side*(r.hw+.17),pz=r.zs[s]+tz*at-tx*side*(r.hw+.17);curbs.push({x:px,z:pz,y:r.ys[s]+(r.ys[s+1]-r.ys[s])*at/L+.142,len,yaw,yellow:Math.floor((along+k)/1.8)%2});}
       }
+      if(streetCross(r,x,z,L/2+2)||roadsideCrossingNear(r,x,z,L/2+2))continue;
       if(r.axis==='avenue'&&r.index===0&&!dhakaExitAt(x,z,2)){hard.box(2.8,.16,L,x,y+.08,z,'#c8c6b5');for(const sd of [-1,1])(Math.floor(along/4)%2?yellow:dark).box(.18,.24,L,x+sd*1.4,y+.12,z,Math.floor(along/4)%2?'#ebc739':'#292d27');if(s%3===0&&!roadEntranceClearance(x,z,1))trees.ball(.48,x,y+.35,z,'#66834b',.65,1.3);}
-      for(const off of r.w>20?[-7.4,-3.7,3.7,7.4]:[-3.5,3.5])if(Math.floor(along/6)%2===0)white.box(.1,.018,Math.min(3,L),x+tz*off,y+.05,z-tx*off,'#deded4',0,yaw);
+      for(const off of r.w>20?[-7.4,-3.7,3.7,7.4]:[-3.5,3.5]){
+        const pitch=-Math.atan2(r.ys[s+1]-r.ys[s],L);
+        for(let at=Math.ceil(along/6)*6;at+3<=along+L;at+=6){const t=(at+1.5-along)/L;white.box(.1,.012,3,r.xs[s]+tx*t*L+tz*off,r.ys[s]+t*(r.ys[s+1]-r.ys[s])+.012,r.zs[s]+tz*t*L-tx*off,'#deded4',pitch,yaw);}
+      }
     }
   }
   // Street-facing blocks, clear door approaches and ground-floor shop fronts.
   for(const col of DHAKA.cols)for(const row of DHAKA.rows)for(const side of [-1,1]){
-    const r=DHAKA.roads.find(r=>r.axis==='avenue'&&r.index===col),[name,look]=dhakaDistrict(col,row),z=DHAKA.cz+180-row*52+25.8,x=DHAKA.cx+col*70+side*(r.hw+11.3),w=11.5,d=18;
-    const n=nearestRoad(x,z,2);if(n.d<n.hw+10||dhakaExitAt(x,z,11)||isWater(x,z)||!dhakaContains(x,z, -8))continue;
+    const r=DHAKA.roads.find(r=>r.axis==='avenue'&&r.index===col),[name,look]=dhakaDistrict(col,row),baseZ=DHAKA.cz+180-row*52+25.8,baseX=DHAKA.cx+col*70+side*(r.hw+11.3),w=11.5,d=18;
+    const n=nearestRoad(baseX,baseZ,2);if(n.d<n.hw+10||roadsideReservedAt(baseX,baseZ,11)||dhakaExitAt(baseX,baseZ,11)||isWater(baseX,baseZ)||!dhakaContains(baseX,baseZ,-8))continue;
+    const campus=look==='campus'&&hash2(col,row)>.35,landmark=col===0&&DHAKA_LANDMARKS[row+','+side];
+    const footprintZ=campus||landmark?11.3:6.3;
+    const placement=dhakaBuildingPlacement(baseX,baseZ,9.4,footprintZ,side);
+    if(!placement)continue;
+    const {x,z}=placement;
     if(col===0&&buildDhakaLandmark(row,side,x,z,hard,dark,trees,signs)){DHAKA.entrances.push({x:DHAKA.cx+side*(r.hw+2.3),z,along:'z'});continue;}
-    const campus=look==='campus'&&hash2(col,row)>.35;if(campus){const yy=dhakaHeight(x,z);hard.box(17,.16,22,x,yy-.05,z,'#84936b');for(let k=0;k<3;k++){const zz=z-7+k*7;if(!dhakaTreeAllowed(x,zz,2.5))continue;trees.cyl(.13,3,x,yy+1.5,zz,'#766246',7);trees.ball(2,x,yy+4,zz,'#4a7649',1.2,.9);}for(let k=0;k<10;k++)metal.box(.07,1.1,.07,x-side*8.5,yy+.65,z-10+k*2.2,'#28463c');metal.box(.08,.08,22,x-side*8.5,yy+1.1,z,'#28463c');continue;}
+    if(campus){const yy=dhakaHeight(x,z);hard.box(17,.16,22,x,yy-.05,z,'#84936b');for(let k=0;k<3;k++){const zz=z-7+k*7;if(!dhakaTreeAllowed(x,zz,2.5))continue;trees.cyl(.13,3,x,yy+1.5,zz,'#766246',7);trees.ball(2,x,yy+4,zz,'#4a7649',1.2,.9);}for(let k=0;k<10;k++)metal.box(.07,1.1,.07,x-side*8.5,yy+.65,z-10+k*2.2,'#28463c');metal.box(.08,.08,22,x-side*8.5,yy+1.1,z,'#28463c');continue;}
     const seed=col*81+row,lookH=look==='office'||look==='posh'?27:look==='old'?9:17,h=lookH+hash2(seed,21)*12,y=dhakaHeight(x,z),yaw=side>0?-Math.PI/2:Math.PI/2;
     buildingData.push({x,z,y,h,w,d,yaw,brick:look==='old'||look==='campus'||hash2(seed,7)<.35,seed});DHAKA.buildings++;
     if(col%2===0&&row%3===0&&h>13)DHAKA.adSites.push({x:x-side*(d/2+.3),y:y+8.4,z,yaw});
@@ -101,24 +114,49 @@ function buildDhakaCity(){
     if(h>22){hard.cyl(1.05,1.7,x+2,y+h+1.1,z+2,'#525c5c',10);hard.box(1.3,.8,.55,x-side*(d/2+.25),y+5.4,z+3,'#c7c6bc');}
     dark.box(.14,2.45,1.5,x-side*(d/2+.07),y+1.25,z,'#253b38');
   }
-  for(const c of curbs)if(!dhakaEntranceAt(c.x,c.z)&&!dhakaExitAt(c.x,c.z,1))(c.yellow?yellow:dark).box(.28,.27,c.len,c.x,c.y,c.z,c.yellow?'#f4ca37':'#242928',0,c.yaw);
-  const surfaceMaterial=new THREE.MeshLambertMaterial({map:dhakaAsphalt(),polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-5});const roadMesh=new THREE.Mesh(combine(lanes),surfaceMaterial);roadMesh.receiveShadow=true;group.add(roadMesh);ENV.roadMats.push(surfaceMaterial);
+  for(const c of curbs)if(!dhakaEntranceAt(c.x,c.z)){
+    const pieces=clipDhakaPaving(c.x,c.z,Math.abs(c.yaw)>.5?c.len:.27,Math.abs(c.yaw)>.5?.27:c.len,c.y);
+    const bank=c.yellow?yellow:dark,color=c.yellow?'#f4ca37':'#242928';
+    for(const p of pieces)for(let j=1;j<p.length-1;j++)bank.tri([p[0].x,p[0].y,p[0].z],[p[j].x,p[j].y,p[j].z],[p[j+1].x,p[j+1].y,p[j+1].z],color);
+  }
   const footTex=sceneryTexture((g,s)=>{g.fillStyle='#9d8d76';g.fillRect(0,0,s,s);for(let j=0;j<16;j++)for(let i=-1;i<8;i++){g.fillStyle=(i+j)%3?'#ab7560':'#aaa18a';g.fillRect(i*36+(j%2?18:0)+1,j*16+1,34,14);}detailNoise(g,s,83,1800);});
-  const footMat=new THREE.MeshLambertMaterial({map:footTex});footMat.onBeforeCompile=shader=>{shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
-#ifdef USE_INSTANCING
-vUv=(instanceMatrix*vec4(position,1.0)).xz/4.0;
-#endif`);};footMat.customProgramCacheKey=()=> 'dhaka-paving-world-v1';
-  const foot=dhakaInstances(new THREE.BoxGeometry(1,1,1),footMat,walks.length,group);walks.forEach((p,i)=>{q.setFromAxisAngle(Y,p.yaw||0);m.compose(v.set(p.x,p.y-.11,p.z),q,scale.set(p.w,.22,p.d));foot.setMatrixAt(i,m);});foot.receiveShadow=true;
+  const marketWalks=[],paving=[];
+  for(const w of walks){
+    const horizontal=Math.abs(w.yaw||0)>.5;
+    const pieces=clipDhakaPaving(w.x,w.z,horizontal?w.d:w.w,horizontal?w.w:w.d,w.y);
+    if(w.side&&pieces.length===1&&Math.abs(pavingArea(pieces[0])-w.w*w.d)<.025)marketWalks.push(w);
+    const tx=Math.sin(w.yaw||0),tz=Math.cos(w.yaw||0);
+    for(const p of pieces)for(const pt of p)pt.y=w.y+((pt.x-w.x)*tx+(pt.z-w.z)*tz)*(w.grade||0);
+    paving.push(...pieces);
+  }
+  indexDhakaWalks(paving);
+  for(const pieces of paving)for(let i=0;i<pieces.length;i++){
+    const a=pieces[i],b=pieces[(i+1)%pieces.length];
+    if(Math.hypot(b.x-a.x,b.z-a.z)<.015)continue;
+    hard.quad([b.x,b.y,b.z],[a.x,a.y,a.z],[a.x,Math.min(a.y-.12,heightAt(a.x,a.z)),a.z],[b.x,Math.min(b.y-.12,heightAt(b.x,b.z)),b.z],'#947e69');
+  }
+  const footMat=new THREE.MeshLambertMaterial({map:footTex,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+  const foot=new THREE.Mesh(combine([roadPolygonGeometry(paving,p=>[p.x/4,p.z/4])]),footMat);group.add(foot);foot.receiveShadow=true;
   const facadeMats=tipsoiBuildingMaterial(),brick=dhakaBrickMaterial();for(const isBrick of [false,true]){const data=buildingData.filter(p=>p.brick===isBrick),g=new THREE.BoxGeometry(1,1,1);if(!isBrick)g.groups.forEach(a=>a.materialIndex=a.materialIndex===2||a.materialIndex===3?1:0);const im=dhakaInstances(g,isBrick?brick:facadeMats,data.length,group);data.forEach((b,i)=>{q.setFromAxisAngle(Y,b.yaw);m.compose(v.set(b.x,b.y+b.h/2,b.z),q,scale.set(b.w,b.h,b.d));im.setMatrixAt(i,m);im.setColorAt(i,new THREE.Color(b.brick?'#ffffff':['#e1d2bd','#b9c8c5','#d0c5b2'][Math.abs(b.seed)%3]));});im.castShadow=im.receiveShadow=true;}
   buildDhakaShops(shopData,group);buildDhakaMetro(hard,dark,metal,signs);buildDhakaStreetDetails(hard,metal,white,trees,signs);
   for(const g of [hard,dark,yellow,white,metal,trees]){const mesh=new THREE.Mesh(g.geometry(),new THREE.MeshLambertMaterial({vertexColors:true}));mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);}
   for(const s of signs)dhakaSign(s.text,s.x,s.y,s.z,s.yaw,s.w,s.h,group);
-  buildFootpathMarkets(walks);
+  buildFootpathMarkets(marketWalks);
   const cv=document.getElementById('gl');cv.dataset.dhakaRoads=DHAKA.roads.length;cv.dataset.dhakaBuildings=DHAKA.buildings;cv.dataset.dhakaDistricts=DHAKA.rows.length*DHAKA.cols.length;cv.dataset.dhakaMetroPiers=DHAKA.metro;
+}
+function dhakaBuildingPlacement(x,z,hx,hz,side){
+  const area=4*hx*hz;
+  for(const dx of [0,4,8,12,16])for(const dz of [0,7,-7,13,-13,18,-18]){
+    const px=x+side*dx,pz=z+dz;
+    if(!dhakaContains(px,pz,-8)||isWater(px,pz)||!roadsideStaticFootprintClear(px,pz,hx,hz,0,.35))continue;
+    const clear=clipDhakaPaving(px,pz,2*hx,2*hz,0).reduce((sum,p)=>sum+pavingArea(p),0);
+    if(clear>=area-.015)return {x:px,z:pz};
+  }
+  return null;
 }
 function dhakaEntranceAt(x,z){return DHAKA.entrances.some(p=>Math.abs(p.x-x)<4&&Math.abs(p.z-z)<2.2);}
 function buildDhakaLandmark(row,side,x,z,hard,dark,trees,signs){
-  const key=row+','+side,name=({'0,-1':'বাংলাদেশ জাতীয় জাদুঘর','-1,-1':'কেন্দ্রীয় শহীদ মিনার','-1,1':'কার্জন হল','3,-1':'জাতীয় সংসদ ভবন','-3,-1':'শাপলা চত্বর'})[key];if(!name)return false;
+  const key=row+','+side,name=DHAKA_LANDMARKS[key];if(!name)return false;
   const y=dhakaHeight(x,z),front=x-side*9.2,yaw=side>0?-Math.PI/2:Math.PI/2;
   hard.box(18,.22,22,x,y+.02,z,'#c5bea9');
   if(key==='-1,-1'){
@@ -142,8 +180,13 @@ function buildDhakaShops(data,group){const c=document.createElement('canvas');c.
 }
 function buildDhakaMetro(hard,dark,metal,signs){buildDhakaMetroLine(hard,dark,metal,signs);}
 function buildDhakaStreetDetails(hard,metal,white,trees,signs){
-  for(const row of DHAKA.rows){const z=DHAKA.cz+180-row*52,y=dhakaHeight(DHAKA.cx,z);for(const side of [-1,1])for(let k=-8;k<=8;k++)white.box(.5,.02,3,DHAKA.cx+side*17+k*.65,y+.065,z+side*15,'#e4e2d6');
-    if(row%3===0)for(const side of [-1,1]){const x=DHAKA.cx+side*15.8;metal.box(.13,6.3,.13,x,y+3.2,z+18,'#545a56');signs.push({text:dhakaDistrict(0,row)[0],x,y:y+5.5,z:z+18,yaw:0,w:8,h:1.4});}
+  for(const row of DHAKA.rows){const z=DHAKA.cz+180-row*52,y=dhakaHeight(DHAKA.cx,z),street=DHAKA.roads.find(r=>r.axis==='street'&&r.index===row);
+    for(const side of [-1,1]){
+      const x=DHAKA.cx+side*14.5;
+      for(let k=-7;k<=7;k++)dhakaRoadPaint(white,street,x,z+k*.79,2.6,.44,'#e4e2d6');
+      dhakaRoadPaint(white,street,x+side*3,z+side*3.5,.23,5.8,'#e4e2d6');
+    }
+    if(row%3===0)for(const side of [-1,1]){const x=DHAKA.cx+side*15.8;if(roadsideRoadAt(x,z+18,.5))continue;metal.box(.13,6.3,.13,x,y+3.2,z+18,'#545a56');signs.push({text:dhakaDistrict(0,row)[0],x,y:y+5.5,z:z+18,yaw:0,w:8,h:1.4});}
     for(const col of DHAKA.cols){const x=DHAKA.cx+col*70+18,zz=z+20,n=nearestRoad(x,zz,1);if(isWater(x,zz)||n.d<n.hw+1||dhakaExitAt(x,zz,1))continue;const yy=dhakaHeight(x,zz);metal.cyl(.12,8.1,x,yy+4.05,zz,'#707b75',8);metal.box(2.4,.13,.2,x-1.1,yy+8,zz,'#5e6d65');white.box(.7,.1,.35,x-2,yy+7.9,zz,'#e3e3ca');
       if((col+row)%3===0&&dhakaTreeAllowed(x,zz+6,2.2)){trees.cyl(.15,3.2,x,yy+1.6,zz+6,'#7f684c',7);trees.ball(1.8,x,yy+4,zz+6,'#496c3d',1.1,.9,1.1);}
     }
